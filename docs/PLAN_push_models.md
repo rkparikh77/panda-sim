@@ -71,3 +71,26 @@ The claim counts as reproduced if P2, P3 and at least one of P4 and P5 hold.
 
 Planning a push to a target pose. It is added only if the models differ by more than the floor, as one open-loop
 push chosen with each model.
+
+## Stage 2: planning one push to a target pose
+
+Added 13 December 2026 after the stage 1 results, before any planning trial was run.
+
+- **Trial.** 200 trials (episode seeds 50000 on). A trial's block start and target come from one random push run
+  in the simulator: the target is where the block really ended, so a single 0.5 s push that reaches it exists.
+- **Candidates.** 300 random pushes from the same ranges as the study, plus the push that made the target. Every
+  model scores the same 301.
+- **Choosing.** Each model predicts the block's end pose for each candidate and takes the one with the lowest
+  cost: distance to the target in metres plus 0.03 m per radian of turn error. The rod's path is not known
+  before the push, so it is predicted from the commanded path with a first-order lag of 0.1 s (nothing fitted;
+  on the validation pushes this path is within 0.75 mm of the measured one on average).
+- **Models.** Analytical, network and residual, the last two trained once on the 3,000 training pushes (seed 0).
+- **Score.** The chosen push is run in the simulator. Reported: mean distance (mm) and mean turn error (degrees)
+  between where the block ends and the target, and how often a model chose the push that made the target. The
+  error of doing nothing is the reference.
+
+| | Prediction |
+|---|---|
+| Q1 | Mean distance to the target: residual < network < analytical. |
+| Q2 | Residual under 1.0 mm and 0.7 degrees; analytical between 3 and 6 mm and between 2 and 4 degrees. |
+| Q3 | The residual chooses the push that made the target in at least half the trials; the analytical model in under a quarter. |
