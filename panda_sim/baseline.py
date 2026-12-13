@@ -110,6 +110,8 @@ class BaselineStacker:
             return False
         for q in path[1:]:  # come to rest at every waypoint: the servos lag the command by up to 0.1 rad at speed,
             yield from self._follow([q], grip)  # and sweeping through a corner cuts it, into what the plan avoided
+        # Tried: sweep when the lag-predicted path is collision-free. 200 seeds: still 0 collisions, 1.8% fewer steps,
+        # but 1.72x the acceleration limit at the corners (docs/RESULTS_harder_task.md). Not worth it without blending.
         return True
 
     def _follow(self, path, grip):

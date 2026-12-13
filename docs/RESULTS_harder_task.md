@@ -60,8 +60,13 @@ after a 0.1 mm nudge (up to 13.7 mm), so part of that rotation is not predictabl
 
 ## What this leaves
 
-1. Put the lag term in the planner. It is the one modelling error measured on this testbed (10 to 20 mm), and it
-   caused the seed 94 collision.
+1. ~~Put the lag term in the planner.~~ Tried the same day and not kept. Transits swept through their waypoints
+   whenever the arm's lag-predicted path (first-order lag, 0.1 s) was collision-free, and stopped at each waypoint
+   otherwise. On seeds 0 to 199: 197/200 and 0 collisions, the same as before, so the prediction was safe. But
+   the gain was 1.8% fewer control steps (1,157 to 1,136 per episode; 81 of 197 episodes changed), against a
+   predicted 10 to 20%, and the peak acceleration went from 0.79 to 1.72 times the limit, because a path of straight
+   segments has a velocity jump at each corner. Stopping at each waypoint already handles lag and costs little.
+   Making a sweep legal would need blended corners, which the 1.8% does not justify.
 2. A learned model would need something this testbed does not have: objects that are not rigid cubes (round, tall,
    articulated or deformable), or state that is not given exactly (camera input). Either is a new build, and camera
    input was named as out of scope at the start.
