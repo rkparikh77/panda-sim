@@ -26,6 +26,7 @@ class BaselineStacker:
         self.q = None  # last commanded arm configuration
         self.failure = None
         self.tilts = []  # lean used for each block picked so far
+        self.active, self.phase = None, None
         self.gen = self._run()
 
     def __call__(self, obs):
@@ -38,6 +39,7 @@ class BaselineStacker:
         top = self.obs["goal"][2]
         for i in self.obs["order"]:
             o = self.obs
+            self.active, self.phase = i, "transit"  # read by the data logger in learn.py
             self.kin.set_blocks(o["block_pos"], o["block_quat"])
             h, pos = o["block_half"][i], o["block_pos"][i]
             place = np.array([o["goal"][0], o["goal"][1], top + h + 0.003])
@@ -49,15 +51,22 @@ class BaselineStacker:
             self.tilts.append(tilt)
             if not (yield from self._transit(down[0], None, 1.0)):
                 return
+            self.phase = "approach"
             yield from self._follow(down, 1.0)
+            self.phase = "grasp"
             yield from self._hold(0.0, 25)
+            self.phase = "lift"
             yield from self._follow(down[::-1], 0.0)
+            self.phase = "carry"
             held = (i, down_rot(yaw, tilt).T @ (self.obs["block_pos"][i] - self.obs["ee_pos"]), _upright(tilt))
             self.kin.set_blocks(self.obs["block_pos"], self.obs["block_quat"])
             if not (yield from self._transit(place_down[0], held, 0.0)):
                 return
+            self.phase = "lower"
             yield from self._follow(place_down, 0.0)
+            self.phase = "release"
             yield from self._hold(1.0, 20)
+            self.phase = "retreat"
             yield from self._follow(place_down[::-1], 1.0)
             top += 2 * h
 
