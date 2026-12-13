@@ -76,8 +76,11 @@ def _layout(cfg):
         rects, boxes = [], []
         for kind in cfg.obstacles:
             rect, bs = _obstacle(kind, rng)
-            if np.hypot(rect[0], rect[1]) - np.hypot(rect[3], rect[4]) < 0.25:
+            radius = np.hypot(rect[3], rect[4])
+            if np.hypot(rect[0], rect[1]) - radius < 0.25:
                 break  # too close to the robot base
+            if any(np.hypot(rect[0] - r[0], rect[1] - r[1]) < radius + np.hypot(r[3], r[4]) for r in rects):
+                break  # overlaps another obstacle (bounding circles, so slightly conservative)
             rects.append(rect)
             boxes += bs
         else:

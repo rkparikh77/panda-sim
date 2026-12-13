@@ -161,5 +161,5 @@ def test_baseline_stacks_blocks_around_obstacles():
 
 def test_baseline_reports_failure_instead_of_hitting_things():
     policy = BaselineStacker()
-    result = run_episode(StackEnv(SceneConfig(seed=5)), policy)  # a block sits where the forearm cannot get past
+    result = run_episode(StackEnv(SceneConfig(seed=5)), policy)  # every grasp posture it tries is blocked
     assert not result["success"] and result["collision_steps"] == 0 and policy.failure

@@ -15,6 +15,8 @@ uv pip install --python ~/.venvs/panda-sim/bin/python -r requirements.txt
 
 ## Run
 
+Run these from the repository root (the package is not installed, it is picked up from the current folder).
+
 Open the viewer and watch the baseline stack blocks in a randomised scene with obstacles:
 
 ```bash
@@ -22,8 +24,9 @@ Open the viewer and watch the baseline stack blocks in a randomised scene with o
 ```
 
 In the viewer, double-click a body and Ctrl+right-drag to push it around; Space pauses. To restart the
-episode, use "Load key" in the Simulation panel (the policy starts again from the top). The result line
-is printed in the terminal one simulated second after the policy finishes.
+episode, use "Load key" in the Simulation panel (the policy starts again from the top). Do not use plain
+Reset or Backspace: that puts the arm in its all-zero pose instead of home. The result line is printed in
+the terminal one simulated second after the policy finishes.
 
 Run a batch of seeded scenes headless and print the success rate and collision counts:
 
@@ -57,8 +60,8 @@ Options shared by all three commands:
 
 `SceneConfig(seed, n_blocks, block_half, obstacles)` fully determines a scene. The seed fixes the block
 sizes (cubes, 4 to 5.6 cm), their positions and yaw, the goal marker (green disc) and the obstacles:
-a box, a thin wall and a shelf with two boards, each with random size, position and yaw. Blocks and the goal
-are kept 13 cm clear of obstacle footprints and within the arm's reach.
+a box, a thin wall and a shelf with two boards, each with random size, position and yaw. Obstacles do not
+overlap each other; blocks and the goal are kept 13 cm clear of obstacle footprints and within the arm's reach.
 
 The task: stack every block on the goal marker, largest at the bottom (`obs["order"]`), without the arm or
 any block touching an obstacle.
@@ -104,6 +107,8 @@ class Hover:
 ~/.venvs/panda-sim/bin/python -m panda_sim eval --policy my_policy:Hover --seeds 10
 ```
 
+`my_policy.py` goes in the repository root, or anywhere on `PYTHONPATH`.
+
 From Python: `run_episode(StackEnv(SceneConfig(seed=3)), policy)` returns
 `{"success", "stacked", "collision_steps", "collided", "steps", "seed"}`.
 
@@ -131,10 +136,13 @@ Result on the default configuration (3 blocks; box, wall and shelf), seeds 0 to 
 
 | | |
 |---|---|
-| success | 46 / 50 |
+| success | 45 / 50 |
 | episodes with a collision | 0 / 50 |
-| no collision-free grasp found (seeds 5, 29, 38) | 3 |
-| block slipped out of the gripper during the carry (seed 4) | 1 |
+| stopped: no collision-free grasp found (seeds 1, 5, 17, 29, 36) | 5 |
+
+In those five, an obstacle stands where the forearm has to pass for a top-down grasp, at every posture the
+baseline tries. An earlier version of the scene generator also showed a small cube slipping out of the
+gripper during a long carry in 1 of 50 scenes, so grasp stability is not guaranteed.
 
 Known limits of the baseline: top-down grasps only; obstacle geometry is taken from the simulator rather
 than sensed; planning keeps a 1.5 cm margin but the servo tracking error is not modelled; paths are not
