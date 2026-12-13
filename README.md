@@ -219,3 +219,8 @@ ROS or Gazebo bridges, camera-based perception, learned policies, and robot hard
 [mujoco_menagerie](https://github.com/google-deepmind/mujoco_menagerie) (commit `526cc49`), under its own
 licence in that folder. This project is independent and not affiliated with the authors of that model or
 with the robot's manufacturer.
+
+## Licence
+
+MIT for this project's own code and documents (see `LICENSE`). The third-party model keeps its Apache-2.0
+licence.
