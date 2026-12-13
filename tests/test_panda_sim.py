@@ -2,6 +2,7 @@ import mujoco
 import numpy as np
 import pytest
 
+from panda_sim.__main__ import make_control
 from panda_sim.baseline import BaselineStacker
 from panda_sim.env import MAX_JOINT_STEP, StackEnv, run_episode
 from panda_sim.kin import Kin, down_rot
@@ -175,3 +176,17 @@ def test_unreachable_end_effector_target_is_reported():
     assert abs(env.data.ctrl[6] - HOME_Q[6]) < 0.01
     assert not env.step({"pos": [2.0, 0.0, 0.2]})["ik_ok"]
     assert env.step(np.array([*HOME_Q, 1.0]))["ik_ok"]
+
+
+def test_viewer_loop_stacks_and_restarts_after_a_plain_reset(capsys):
+    env = StackEnv(SceneConfig(seed=2))
+    mujoco.set_mjcb_control(make_control(env, BaselineStacker()))
+    try:
+        for attempt in range(2):
+            while env.data.time < 30 and "seed" not in capsys.readouterr().out:
+                for _ in range(500):
+                    mujoco.mj_step(env.model, env.data)
+            assert env.success(), f"episode {attempt}"
+            mujoco.mj_resetData(env.model, env.data)  # what the viewer's Reset button does: arm at all zeros
+    finally:
+        mujoco.set_mjcb_control(None)

@@ -24,9 +24,9 @@ Open the viewer and watch the baseline stack blocks in a randomised scene with o
 ```
 
 In the viewer, double-click a body and Ctrl+right-drag to push it around; Space pauses. To restart the
-episode, use "Load key" in the Simulation panel (the policy starts again from the top). Do not use plain
-Reset or Backspace: that puts the arm in its all-zero pose instead of home. The result line is printed in
-the terminal one simulated second after the policy finishes.
+episode, press Backspace or use Reset in the Simulation panel: the scene goes back to its start and the
+policy runs again from the top. The result line is printed in the terminal one simulated second after the
+policy finishes.
 
 Run a batch of seeded scenes headless and print the success rate and collision counts:
 
