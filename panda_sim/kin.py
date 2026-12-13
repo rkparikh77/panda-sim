@@ -9,10 +9,12 @@ from .scene import HOME_Q, Scene
 SAFETY_MARGIN = 0.015  # metres kept between the arm and obstacles/blocks when planning
 
 
-def down_rot(yaw):
-    """Gripper pointing straight down, fingers closing along the direction at angle yaw + 90 deg."""
-    c, s = np.cos(yaw), np.sin(yaw)
-    return np.array([[c, s, 0], [s, -c, 0], [0, 0, -1.0]])
+def down_rot(yaw, tilt=0.0):
+    """Grasp-site rotation: gripper pointing down, fingers closing along the direction at angle yaw + 90 deg,
+    then leaned by `tilt` rad about the finger axis (the pads stay flat on the same two faces of a cube).
+    The third column is the approach direction."""
+    c, s, ct, st = np.cos(yaw), np.sin(yaw), np.cos(tilt), np.sin(tilt)
+    return np.array([[c, s, 0], [s, -c, 0], [0, 0, -1.0]]) @ np.array([[ct, 0, st], [0, 1, 0], [-st, 0, ct]])
 
 
 class Kin:
@@ -37,9 +39,9 @@ class Kin:
         mujoco.mj_kinematics(self.m, self.d)
         return self.d.site_xpos[self.s.site].copy(), self.d.site_xmat[self.s.site].reshape(3, 3).copy()
 
-    def ik(self, pos, yaw, q0, iters=200, tol=1e-4):
-        """Damped least squares to a top-down grasp pose. Returns q, or None if it did not converge."""
-        q, target = np.array(q0, float), down_rot(yaw)
+    def ik(self, pos, yaw, q0, tilt=0.0, iters=200, tol=1e-4):
+        """Damped least squares to a grasp pose (top-down unless tilted). Returns q, or None if not converged."""
+        q, target = np.array(q0, float), down_rot(yaw, tilt)
         jac = np.zeros((6, self.m.nv))
         quat, err = np.zeros(4), np.zeros(6)
         for _ in range(iters):

@@ -143,33 +143,42 @@ choice made for this testbed, not measurements of any physical setup.
 
 ## Baseline
 
-`panda_sim/baseline.py`: for each block, pick a gripper yaw and arm posture whose vertical approach to the
-block and to the stack is collision-free (trying several IK seeds), move there along a collision-checked
-joint path, descend in a straight line, grasp, lift, carry and place. It stops and reports a reason rather
-than move through an obstacle.
+`panda_sim/baseline.py`: for each block, pick a gripper yaw, lean and arm posture whose approach to the block
+and to the stack is collision-free (trying several IK seeds), move there along a collision-checked joint
+path, close in, grasp, lift, carry and place. Top-down is tried first; if it is blocked, the gripper leans
+0.5 or 0.9 rad from vertical about the finger axis, so the pads stay flat on the same two faces. It stops
+and reports a reason rather than move through an obstacle.
 
-Result on the default configuration (3 blocks; box, wall and shelf), seeds 0 to 49, MuJoCo 4.1.0:
+Result on the default configuration (3 blocks; box, wall and shelf), seeds 0 to 199, MuJoCo 4.1.0:
 
-| | |
-|---|---|
-| success | 45 / 50 |
-| success with `--randomize` | 45 / 50 (the same five seeds fail) |
-| episodes with a collision | 0 / 50 |
-| episodes over a joint limit | position 0, velocity 0 (peak 0.46×), torque 0 (peak 0.73×), acceleration 47 (peak 8.2×) |
-| stopped: no collision-free grasp found (seeds 1, 5, 17, 29, 36) | 5 |
+| | top-down only (before) | with leaned grasps |
+|---|---|---|
+| success | 181 / 200 | 197 / 200 |
+| success with `--randomize` | not run | 197 / 200 (the same three seeds fail) |
+| episodes with a collision | 0 | 0 |
+| stopped: no collision-free grasp | 19 | 3 (seeds 58, 142, 153) |
+| episodes that used a leaned grasp | 0 | 16 |
 
-In those five, an obstacle stands where the forearm has to pass for a top-down grasp, at every posture the
-baseline tries. An earlier version of the scene generator also showed a small cube slipping out of the
-gripper during a long carry in 1 of 50 scenes, so grasp stability is not guaranteed.
+Joint limits with leaned grasps, 200 seeds: velocity 0 episodes over (peak 0.46×), torque 0 (peak 0.86×),
+acceleration 197 (peak 6.0×), position 4 at 1.00× (IK solutions resting on a joint limit).
+
+Two things learned on the way:
+
+* Leaned grasps first exposed a collision: in one scene a carried block clipped the shelf because the arm
+  lags its command by up to 0.1 rad at speed and cut a corner the plan had avoided. Transits now come to
+  rest at each waypoint.
+* An earlier version of the scene generator showed a small cube slipping out of the gripper during a long
+  carry in 1 of 50 scenes, so grasp stability is not guaranteed.
 
 The baseline is over the acceleration limit in almost every episode: mostly 1.1 to 1.2× on joint 2 at the
-start and end of moves, with larger peaks at path corners. Its timing eases in and out but does not know
-the limits. Randomised physics did not change the score over these 50 draws; on eight seeds, the worst
-corner of the range together (friction 0.5, mass 160 g, gripper ×0.5) dropped it from 8 to 5.
+start and end of moves. Its timing eases in and out but does not know the limits. Randomised physics did
+not change the score; on eight seeds, the worst corner of the range together (friction 0.5, mass 160 g,
+gripper ×0.5) dropped top-down success from 8 to 5.
 
-Known limits of the baseline: top-down grasps only; obstacle geometry is taken from the simulator rather
-than sensed; planning keeps a 1.5 cm margin but the servo tracking error is not modelled; paths are not
-optimised for length or time.
+Known limits of the baseline: the lean is about one axis only (no grasps from fully sideways, which the
+palm cannot do for a block on the table); obstacle geometry is taken from the simulator rather than
+sensed; planning keeps a 1.5 cm margin and does not model servo tracking error, it only stops at waypoints;
+paths are not optimised for length or time.
 
 ## Model changes
 

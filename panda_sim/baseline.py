@@ -1,11 +1,17 @@
-"""Baseline stacker: top-down grasps with IK, straight-line descents, collision-checked transits."""
+"""Baseline stacker: top-down or leaned grasps with IK, straight-line approaches, collision-checked transits."""
 import numpy as np
 
 from .kin import Kin, down_rot
 from .scene import HOME_Q
 
 SPEED = 0.02  # rad per control step along a path
-HOVER = 0.12  # metres above a block or the stack before descending
+HOVER = 0.12  # metres back from a block or the stack, along the approach direction, before closing in
+TILTS = (0.0, 0.5, -0.5, 0.9, -0.9)  # rad the gripper leans from vertical; top-down is tried first
+
+
+def _upright(tilt):
+    """Rotation of an upright cube in the frame of a gripper leaned by `tilt` (up to the cube's symmetries)."""
+    return down_rot(0.0, tilt).T @ down_rot(0.0)
 
 
 def _quat_yaw(q):
@@ -19,6 +25,7 @@ class BaselineStacker:
         self.kin = Kin(env.scene, env.cfg.seed)
         self.q = None  # last commanded arm configuration
         self.failure = None
+        self.tilts = []  # lean used for each block picked so far
         self.gen = self._run()
 
     def __call__(self, obs):
@@ -38,14 +45,14 @@ class BaselineStacker:
             if found is None:
                 self.failure = f"no collision-free grasp for block {i}"
                 return
-            yaw, down, place_down = found
+            yaw, tilt, down, place_down = found
+            self.tilts.append(tilt)
             if not (yield from self._transit(down[0], None, 1.0)):
                 return
             yield from self._follow(down, 1.0)
             yield from self._hold(0.0, 25)
             yield from self._follow(down[::-1], 0.0)
-            # identity rotation: the gripper is aligned with the cube's faces, and a cube looks the same
-            held = (i, down_rot(yaw).T @ (self.obs["block_pos"][i] - self.obs["ee_pos"]), np.eye(3))
+            held = (i, down_rot(yaw, tilt).T @ (self.obs["block_pos"][i] - self.obs["ee_pos"]), _upright(tilt))
             self.kin.set_blocks(self.obs["block_pos"], self.obs["block_quat"])
             if not (yield from self._transit(place_down[0], held, 0.0)):
                 return
@@ -55,29 +62,33 @@ class BaselineStacker:
             top += 2 * h
 
     def _grasp_plan(self, i, pos, place, block_yaw):
-        """Finds a gripper yaw and arm posture whose descents onto the block and onto the stack are collision-free.
+        """Finds a gripper yaw, lean and arm posture whose approaches to the block and to the stack are collision-free.
 
-        Returns (yaw, joint path hover->block, joint path hover->stack), or None.
+        Returns (yaw, tilt, joint path hover->block, joint path hover->stack), or None.
         """
         base = (block_yaw - np.pi / 4) % (np.pi / 2) + np.pi / 4  # a cube has four grasp yaws; start nearest home
         # the arm is redundant: other IK seeds give other elbow postures, which may clear an obstacle the first hits
         seeds = [self.q] + [np.clip(HOME_Q + self.kin.rng.uniform(-0.8, 0.8, 7), self.kin.lo, self.kin.hi)
                             for _ in range(8)]
-        for seed in seeds:
-            for yaw in (base, base + np.pi / 2, base - np.pi / 2):
-                down = self._descent(i, pos, yaw, seed)
-                place_down = down and self._descent(i, place, yaw, down[0])
-                if place_down:
-                    return yaw, down, place_down
+        for tilt in TILTS:
+            for seed in seeds:
+                for yaw in (base, base + np.pi / 2, base - np.pi / 2):
+                    # close in on the block along the gripper axis, so the fingers straddle it; lower it onto
+                    # the stack vertically, so a leaned gripper does not drag it across the block below
+                    down = self._descent(i, pos, yaw, tilt, seed, -down_rot(yaw, tilt)[:, 2])
+                    place_down = down and self._descent(i, place, yaw, tilt, down[0], np.array([0, 0, 1.0]))
+                    if place_down:
+                        return yaw, tilt, down, place_down
         return None
 
-    def _descent(self, i, target, yaw, seed):
-        """Joint path for a vertical line from HOVER above `target` down to it, in 1 cm IK steps; None if blocked."""
+    def _descent(self, i, target, yaw, tilt, seed, back):
+        """Joint path for a straight approach to `target` from HOVER away in direction `back`, in 1 cm IK steps;
+        None if blocked."""
         path, q = [], seed
         for z in np.linspace(HOVER, 0, 13):
-            q = self.kin.ik(target + [0, 0, z], yaw, q)
+            q = self.kin.ik(target + back * z, yaw, q, tilt)
             # near the bottom the block rests on the table or the stack, so only the arm is checked there
-            carried = {"held": (i, np.zeros(3), np.eye(3))} if z > 0.025 else {"ignore": i}
+            carried = {"held": (i, np.zeros(3), _upright(tilt))} if z * back[2] > 0.025 else {"ignore": i}
             if q is None or self.kin.in_collision(q, **carried):
                 return None
             path.append(q)
@@ -88,7 +99,8 @@ class BaselineStacker:
         if path is None:
             self.failure = "planner found no collision-free path"
             return False
-        yield from self._follow(path, grip)
+        for q in path[1:]:  # come to rest at every waypoint: the servos lag the command by up to 0.1 rad at speed,
+            yield from self._follow([q], grip)  # and sweeping through a corner cuts it, into what the plan avoided
         return True
 
     def _follow(self, path, grip):

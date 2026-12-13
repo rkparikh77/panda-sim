@@ -222,3 +222,24 @@ def test_joint_command_ramps_within_a_control_step():
     env.apply(np.array([HOME_Q[0] + 1.0, *HOME_Q[1:], 1.0]))
     env.pre_step()
     assert env.data.ctrl[0] == pytest.approx(MAX_JOINT_STEP / env.substeps)  # a tenth of the step, not all at once
+
+
+@pytest.mark.parametrize("tilt", [0.5, -0.9])
+def test_ik_reaches_leaned_grasp(tilt):
+    kin = Kin(make_scene(SceneConfig(obstacles=())))
+    pos, yaw = np.array([0.5, 0.1, 0.1]), 1.2
+    q = kin.ik(pos, yaw, HOME_Q, tilt)
+    p, R = kin.fk(q)
+    assert np.linalg.norm(p - pos) < 1e-3 and np.allclose(R, down_rot(yaw, tilt), atol=1e-3)
+    assert np.allclose(R[:, 1], down_rot(yaw)[:, 1], atol=1e-3)  # finger axis unchanged: pads stay on the same faces
+    assert R[2, 2] == pytest.approx(-np.cos(tilt), abs=1e-3)  # approach direction leans by `tilt` from vertical
+
+
+def test_baseline_leans_the_gripper_when_top_down_is_blocked():
+    policy = BaselineStacker()
+    result = run_episode(StackEnv(SceneConfig(seed=5)), policy)  # top-down only: no grasp for one block
+    assert result["success"] and result["collision_steps"] == 0
+    assert any(t != 0 for t in policy.tilts)
+    easy = BaselineStacker()
+    run_episode(StackEnv(SceneConfig(seed=0)), easy)
+    assert easy.tilts == [0, 0, 0]  # top-down is kept wherever it works
