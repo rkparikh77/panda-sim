@@ -56,7 +56,6 @@ after a 0.1 mm nudge (up to 13.7 mm), so part of that rotation is not predictabl
 - 20 pilot episodes per candidate, one speed (0.1 m/s push), one block shape, one pusher.
 - Candidate B's search over settings was four points, not a sweep.
 - Test 4 for B and C used the task's own success (stacked; did not fall) as the hit.
-- No independent reviewer has recomputed these numbers.
 
 ## What this leaves
 
@@ -72,3 +71,20 @@ after a 0.1 mm nudge (up to 13.7 mm), so part of that rotation is not predictabl
    input was named as out of scope at the start.
 3. Push to a target pose, scored on orientation, with the limit-surface model as the reference. Possible, but it
    would be a reproduction of known work, not a gap.
+
+## Review
+
+An independent reviewer re-ran the probe scripts on 13 December 2026: the push numbers and the weak-grasp and
+topple numbers reproduced exactly, and the transit trial's step counts (1,156.8 to 1,136.3, 81 of 197 changed)
+were recomputed. The verdict "none qualifies" stands. Four measurements did not match their definitions:
+
+- **Topple, test 1.** 2.0 of the 2.52 mm is the probe's own 2 mm drop onto the lower block; without it the
+  figure is 0.60 mm. Still a fail.
+- **Topple and weak grasp, test 4.** 17 of 20 is too few to place against an 80% threshold (95% interval 62 to
+  97%). On 200 fresh seeds the topple hit rate is 71.5%, which would pass test 4. Topple still fails tests 1
+  and 3.
+- **Push, test 4.** The probe took the reference's own prediction as the target; it did not search for an action
+  to reach a target set in advance, as the plan describes.
+- **Weak grasp, shift.** Run at 0.5 and 1.2 times the already weakened friction, not at 0.5 and 1.2.
+
+Not re-run: the transit trial's collision count and acceleration peak (the code was reverted).

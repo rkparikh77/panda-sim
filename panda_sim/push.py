@@ -92,7 +92,7 @@ def analytical(h, pose, rod, mu=ROD_MU, sub=20):
     l, the ratio of the block's largest friction torque to its largest friction force, is taken from this
     simulator's contact model: a box rests on its four corners, each with torsional friction. Nothing is fitted.
     """
-    l2 = (np.sqrt(2) * h + TORSION / TABLE_MU) ** 2
+    l2 = 2 * h * h + (TORSION / TABLE_MU) ** 2  # sliding and torsional friction combine as an ellipse at each corner
     p, yaw = np.array(pose[:2], float), float(pose[2])
     for a, b in zip(rod[:-1], rod[1:]):
         u = (b - a) / sub

@@ -203,10 +203,11 @@ Three small studies run on this testbed, each with its plan and predictions comm
 (`docs/PLAN_*.md`, `docs/RESULTS_*.md`):
 
 * learned dynamics error by task phase on stacking (`python -m panda_sim.learn`, then `python -m panda_sim.report`):
-  a classical model with a servo-lag term matched or beat the learned one;
+  a classical model with a servo-lag term matched or beat the learned one in all but one phase;
 * a search for a harder task: none of three candidates qualified;
 * planar pushing with a round rod (`python -m panda_sim.push`; `SceneConfig(rod=True)` adds the rod to the hand):
-  a learned correction on an analytical push model beat a network alone and the analytical model alone; `python -m panda_sim.push plan` then has each model choose one push to a target pose.
+  a learned correction on an analytical push model beat a network alone, which beat the analytical model alone in
+  translation; `python -m panda_sim.push plan` then has each model choose one push to a target pose.
 
 ## Not included
 

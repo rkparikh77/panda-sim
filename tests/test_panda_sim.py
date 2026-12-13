@@ -258,3 +258,12 @@ def test_logged_acceleration_is_the_realised_change_in_velocity():
         raw = max(raw, (np.abs(env.data.qacc[:7]) / ACC_MAX).max())
     assert env.limit_peaks["acc"] == pytest.approx(worst)
     assert raw > 1.5 * worst  # data.qacc overstates it under the implicit integrator, which is why it is not used
+
+
+def test_observed_hand_position_matches_the_observed_joints_while_moving():
+    env = StackEnv(SceneConfig(seed=0))
+    obs = env.reset()
+    for _ in range(5):
+        obs = env.step(np.array([*(obs["q"] + 0.05), 1.0]))
+    assert np.abs(obs["dq"]).max() > 0.2  # the arm is moving
+    assert np.allclose(obs["ee_pos"], Kin(env.scene).fk(obs["q"])[0], atol=1e-6)

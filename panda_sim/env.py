@@ -92,6 +92,8 @@ class StackEnv:
             hit |= self._check_contacts()
             self.track_limits()
         self.collision_steps += hit
+        # mj_step leaves positions of bodies and sites as they were before its last integration: bring them up to date
+        mujoco.mj_kinematics(self.model, self.data)
         return self.obs()
 
     def _check_contacts(self):
