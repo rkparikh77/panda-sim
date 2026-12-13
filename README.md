@@ -197,6 +197,17 @@ The Panda model is loaded unmodified from `third_party/franka_emika_panda` and a
 * elliptic friction cones, `impratio` 10 and torsional friction on the blocks: without torsional friction a
   pinched cube pivots about the finger axis when the arm stops.
 
+## Studies
+
+Three small studies run on this testbed, each with its plan and predictions committed before the data
+(`docs/PLAN_*.md`, `docs/RESULTS_*.md`):
+
+* learned dynamics error by task phase on stacking (`python -m panda_sim.learn`, then `python -m panda_sim.report`):
+  a classical model with a servo-lag term matched or beat the learned one;
+* a search for a harder task: none of three candidates qualified;
+* planar pushing with a round rod (`python -m panda_sim.push`; `SceneConfig(rod=True)` adds the rod to the hand):
+  a learned correction on an analytical push model beat a network alone and the analytical model alone.
+
 ## Not included
 
 ROS or Gazebo bridges, camera-based perception, learned policies, and robot hardware drivers.

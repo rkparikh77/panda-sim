@@ -6,6 +6,7 @@ import mujoco
 import numpy as np
 
 PANDA_XML = Path(__file__).resolve().parent.parent / "third_party/franka_emika_panda/panda.xml"
+ROD_RADIUS, ROD_TIP = 0.006, 0.092  # metres
 HOME_Q = np.array([0, 0, 0, -1.57079, 0, 1.57079, -0.7853])
 BOX = mujoco.mjtGeom.mjGEOM_BOX
 COLORS = [(0.9, 0.2, 0.2), (0.2, 0.5, 0.9), (0.2, 0.75, 0.3), (0.95, 0.75, 0.1), (0.6, 0.3, 0.8), (0.95, 0.5, 0.1)]
@@ -21,6 +22,7 @@ class SceneConfig:
     block_half: tuple = (0.02, 0.028)  # cube half-size range in metres; the gripper opens to 0.08
     obstacles: tuple = ("box", "wall", "shelf")  # any subset; () for an empty table
     randomize: bool = False  # draw block mass and friction, gripper stiffness and joint damping from the seed
+    rod: bool = False  # a round pusher fixed to the hand, its tip ROD_TIP below the grasp site (push.py)
 
 
 @dataclass
@@ -124,6 +126,10 @@ def make_scene(cfg: SceneConfig = SceneConfig()) -> Scene:
     grip = spec.actuator("actuator8")
     grip.gainprm[0] *= 10
     grip.biasprm[1:3] *= 10
+    if cfg.rod:  # priority 2: the rod's friction, not the block's, is used where they touch
+        spec.body("hand").add_geom(name="rod", type=mujoco.mjtGeom.mjGEOM_CYLINDER, size=[ROD_RADIUS, 0.04, 0],
+                                   pos=[0, 0, 0.103 + ROD_TIP - 0.04], friction=[0.3, 0.005, 0.0001], priority=2,
+                                   mass=0.02, rgba=[0.8, 0.8, 0.85, 1])
     for body in spec.bodies[1:]:
         body.gravcomp = 1  # gravity compensation, as the arm's own controller provides; without it the servos sag ~8 mm
 
