@@ -1,3 +1,5 @@
 mujoco==4.1.0
 numpy
 pytest
+torch
+matplotlib
