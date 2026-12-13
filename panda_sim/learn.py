@@ -146,8 +146,9 @@ class Model:
 def rollout_errors(D, starts, H, kin, model=None, rule=None):
     """Open-loop H-step errors from each start row: block position (mm), block rotation (deg), grasp point (mm).
 
-    model: a learned Model. rule: "persist" or "classical" (arm follows its command exactly; a gripped block moves
-    rigidly with the hand, an ungripped one stays still).
+    model: a learned Model. rule: "persist", "classical" (the arm follows its command exactly; a gripped block moves
+    rigidly with the hand, an ungripped one stays still) or "lag" (the same, but the arm closes on its command as a
+    first-order lag with the servo's own time constant, damping gain / stiffness gain = 0.1 s; nothing is fitted).
     """
     def fk(Q):
         out = [kin.fk(q) for q in Q]
@@ -156,7 +157,7 @@ def rollout_errors(D, starts, H, kin, model=None, rule=None):
     q, dq, w, p, R, v = (D[k][starts].copy() for k in ("q", "dq", "w", "p", "R", "v"))
     ee, Ree = D["ee"][starts], D["Ree"][starts]
     half, sup = D["half"][starts], D["sup"][starts]
-    if rule == "classical":
+    if rule in ("classical", "lag"):
         rel_p = np.einsum("nji,nj->ni", Ree, p - ee)  # block in the hand frame at the start
         rel_R = np.einsum("nji,njk->nik", Ree, R)
     for h in range(H):
@@ -166,8 +167,8 @@ def rollout_errors(D, starts, H, kin, model=None, rule=None):
             q, dq, w, p, v = q + d[:, :7], dq + d[:, 7:14], w + d[:, 14:16], p + d[:, 16:19], v + d[:, 22:28]
             R = np.array([_expm(r) @ Rk for r, Rk in zip(d[:, 19:22], R)])
             ee, Ree = fk(q)
-        elif rule == "classical":
-            q = act[:, :7]
+        elif rule in ("classical", "lag"):
+            q = act[:, :7] if rule == "classical" else act[:, :7] - (act[:, :7] - q) * np.exp(-0.02 / 0.1)
             ee, Ree = fk(q)
             held = D["grip"][starts] & (act[:, 7] < 0.5)
             p = np.where(held[:, None], ee + np.einsum("nij,nj->ni", Ree, rel_p), p)
@@ -205,6 +206,7 @@ def main():
             methods = {f"model{k}": rollout_errors(D, starts, H, kin, model=m) for k, m in enumerate(models)}
             methods["persist"] = rollout_errors(D, starts, H, kin, rule="persist")
             methods["classical"] = rollout_errors(D, starts, H, kin, rule="classical")
+            methods["lag"] = rollout_errors(D, starts, H, kin, rule="lag")
             for name, errs in methods.items():
                 for ph, phase in enumerate(PHASES):
                     sel = D["phase"][starts] == ph
