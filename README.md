@@ -206,7 +206,7 @@ Three small studies run on this testbed, each with its plan and predictions comm
   a classical model with a servo-lag term matched or beat the learned one;
 * a search for a harder task: none of three candidates qualified;
 * planar pushing with a round rod (`python -m panda_sim.push`; `SceneConfig(rod=True)` adds the rod to the hand):
-  a learned correction on an analytical push model beat a network alone and the analytical model alone.
+  a learned correction on an analytical push model beat a network alone and the analytical model alone; `python -m panda_sim.push plan` then has each model choose one push to a target pose.
 
 ## Not included
 

@@ -27,18 +27,35 @@ def _wrap(a):
     return (a + np.pi) % (2 * np.pi) - np.pi
 
 
-def episode(seed, nudge=0.0):
-    """One push. Returns half-width, face offset (half-widths), direction off the face normal (rad), the block's
-    start (x, y, yaw), its end (x, y, yaw) and the rod's measured path (41 x 2)."""
+def _sample(seed):
+    """The block's start (xy, yaw) and the push of an episode: (face 0-3, offset along the face in half-widths,
+    direction off the face normal in rad, speed in m/s)."""
+    rng = np.random.default_rng([seed, 2])
+    p0, yaw = np.array([rng.uniform(0.42, 0.58), rng.uniform(-0.12, 0.12)]), rng.uniform(0, 2 * np.pi)
+    return p0, yaw, _random_push(rng)
+
+
+def _random_push(rng):
+    return (int(rng.integers(4)), rng.uniform(-0.8, 0.8), rng.uniform(-np.pi / 6, np.pi / 6), rng.uniform(0.04, 0.12))
+
+
+def _command(h, p0, yaw, push, dt=0.02):
+    """Where the rod starts, 5 mm clear of the face, and how far its command moves per control step."""
+    face, off, ang, speed = push
+    out = _rot(yaw + face * np.pi / 2) @ np.array([1.0, 0])  # outward normal of the pushed face
+    return p0 + out * (h + ROD_RADIUS + 0.005) + _rot(np.pi / 2) @ out * off * h, _rot(ang) @ -out * speed * dt
+
+
+def episode(seed, nudge=0.0, push=None):
+    """One push: the episode's own, or `push` on the same block. Returns half-width, face offset (half-widths),
+    direction off the face normal (rad), the block's start (x, y, yaw), its end (x, y, yaw) and the rod's measured
+    path (41 x 2)."""
     env = StackEnv(SceneConfig(seed=seed, n_blocks=1, obstacles=(), rod=True))
     s, d, m = env.scene, env.data, env.model
-    rng = np.random.default_rng([seed, 2])
     h = s.block_half[0]
-    p0, yaw = np.array([rng.uniform(0.42, 0.58), rng.uniform(-0.12, 0.12)]), rng.uniform(0, 2 * np.pi)
-    out = _rot(yaw + rng.integers(4) * np.pi / 2) @ np.array([1.0, 0])  # outward normal of the pushed face
-    off, ang, speed = rng.uniform(-0.8, 0.8), rng.uniform(-np.pi / 6, np.pi / 6), rng.uniform(0.04, 0.12)
-    start = p0 + out * (h + ROD_RADIUS + 0.005) + _rot(np.pi / 2) @ out * off * h
-    step = _rot(ang) @ -out * speed * env.dt
+    p0, yaw, own = _sample(seed)
+    _, off, ang, _ = push = own if push is None else push
+    start, step = _command(h, p0, yaw, push, env.dt)
     m.geom_friction[m.geom("block0").id, 0] = TABLE_MU
     a, z = s.block_q[0], ROD_TIP + 0.003
     d.qpos[a:a + 7] = [p0[0] + nudge, p0[1], h, np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)]
@@ -126,13 +143,62 @@ def errors(pred, Y):
             float(np.degrees(np.abs(_wrap(pred[:, 2] - Y[:, 2]))).mean()))
 
 
-def fit_predict(Xt, Yt, At, Xv, Yv, Av, X, A, seed, residual):
-    """Trains on (Xt, Yt), keeps the weights best on the validation pushes, and predicts for X."""
+def fit(Xt, Yt, At, Xv, Yv, Av, seed, residual):
+    """Trains on (Xt, Yt), keeps the weights best on the validation pushes. Returns predict(X, A)."""
     if residual:
-        Xt, Yt, Xv, Yv, X = np.c_[Xt, At], Yt - At, np.c_[Xv, Av], Yv - Av, np.c_[X, A]
+        Xt, Yt, Xv, Yv = np.c_[Xt, At], Yt - At, np.c_[Xv, Av], Yv - Av
     model = Model(seed, hidden=128)
     model.fit(Xt, Yt, Xv, Yv, epochs=int(np.ceil(3000 / np.ceil(len(Xt) / 1024))))  # about 3,000 gradient steps
-    return model(X) + (A if residual else 0)
+    return lambda X, A: model(np.c_[X, A]) + A if residual else model(X)
+
+
+def candidates(seed, n=300):
+    """A planning trial: the episode's own push (first) and n random ones on the same block, with each model's
+    inputs. The target is where the episode's own push really left the block.
+
+    Returns (pushes, inputs, target in the block's starting frame, analytical predictions, start, end).
+    """
+    row = episode(seed)
+    h, before = row[0], row[3:6]
+    rng = np.random.default_rng([seed, 3])
+    rows = []
+    pushes = [_sample(seed)[2]] + [_random_push(rng) for _ in range(n)]
+    for push in pushes:
+        start, step = _command(h, before[:2], before[2], push)
+        r, rod = start, [start]
+        for k in range(1, 41):  # the rod's path is not known yet: its command, followed with the servo's 0.1 s lag
+            cmd = start + step * min(k, 25)
+            r = cmd - (cmd - r) * np.exp(-0.02 / 0.1)
+            rod.append(r)
+        rows.append([*row[:9], *np.ravel(rod)])
+    X, Y, A = arrays(np.array(rows))
+    return pushes, X, Y[0], A, before, row[6:9]
+
+
+def plan():
+    """Stage 2: each model chooses one push to bring the block to a target pose; the push is run and scored."""
+    (Xt, Yt, At), (Xv, Yv, Av) = (arrays(load(k)) for k in ("train", "val"))
+    models = {"analytical": lambda X, A: A, "network": fit(Xt, Yt, At, Xv, Yv, Av, 0, False),
+              "residual": fit(Xt, Yt, At, Xv, Yv, Av, 0, True)}
+    seeds = range(50000, 50200)
+    with Pool() as pool:
+        trials = pool.map(candidates, seeds, chunksize=5)
+        gap = lambda end, target: (1000 * np.linalg.norm(end[:2] - target[:2]), np.degrees(abs(_wrap(end[2] - target[2]))))
+        res = {"nothing": np.mean([gap(before, target) for *_, before, target in trials], axis=0).tolist()}
+        for name, model in models.items():
+            picks = []
+            for pushes, X, y, A, _, _ in trials:
+                pred = model(X, A)
+                cost = np.linalg.norm(pred[:, :2] - y[:2], axis=1) + 0.03 * np.abs(_wrap(pred[:, 2] - y[2]))
+                picks.append(int(np.argmin(cost)))
+            ends = pool.starmap(episode, [(seed, 0.0, t[0][k]) for seed, t, k in zip(seeds, trials, picks)], chunksize=5)
+            errs = np.array([gap(end[6:9], t[5]) for end, t in zip(ends, trials)])
+            res[name] = {"mm": float(errs[:, 0].mean()), "deg": float(errs[:, 1].mean()),
+                         "mm_median": float(np.median(errs[:, 0])), "mm_p90": float(np.percentile(errs[:, 0], 90)),
+                         "deg_p90": float(np.percentile(errs[:, 1], 90)), "chose_target_push": float(np.mean(np.array(picks) == 0))}
+            print(name, res[name], flush=True)
+    print("nothing", res["nothing"])
+    (DATA / "push_plan_results.json").write_text(json.dumps(res, indent=1))
 
 
 def main():
@@ -150,10 +216,10 @@ def main():
     for residual in (False, True):
         name = "residual" if residual else "network"
         for n in SIZES:
-            runs = [errors(fit_predict(Xt[:n], Yt[:n], At[:n], Xv, Yv, Av, X, A, seed, residual), Y) for seed in range(3)]
+            runs = [errors(fit(Xt[:n], Yt[:n], At[:n], Xv, Yv, Av, seed, residual)(X, A), Y) for seed in range(3)]
             res[f"{name}/{n}"] = [float(np.mean(r)) for r in zip(*runs)] + [runs]
             print(name, n, np.round(res[f"{name}/{n}"][:2], 3), flush=True)
-        runs = [errors(fit_predict(Xt[keep], Yt[keep], At[keep], Xv, Yv, Av, X[held], A[held], seed, residual), Y[held])
+        runs = [errors(fit(Xt[keep], Yt[keep], At[keep], Xv, Yv, Av, seed, residual)(X[held], A[held]), Y[held])
                 for seed in range(3)]
         res[f"held/{name}"] = [float(np.mean(r)) for r in zip(*runs)] + [runs]
     out.write_text(json.dumps(res, indent=1))
@@ -162,4 +228,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    plan() if sys.argv[1:] == ["plan"] else main()

@@ -1,6 +1,6 @@
 import numpy as np
 
-from panda_sim.push import analytical, arrays, episode
+from panda_sim.push import analytical, arrays, candidates, episode
 from panda_sim.scene import ROD_RADIUS
 
 H = 0.025
@@ -34,3 +34,14 @@ def test_episode_pushes_the_block_and_the_analytical_model_is_close():
     assert row.shape == (91,) and moved > 0.005
     assert np.linalg.norm(A[0, :2] - Y[0, :2]) < 0.5 * moved
     assert np.array_equal(row, episode(1200))  # same seed, same push
+
+
+def test_planning_trial_contains_the_push_that_made_the_target():
+    pushes, X, y, A, before, target = candidates(1201, n=3)
+    assert len(pushes) == 4 and X.shape == (4, 5) and A.shape == (4, 3)
+    assert np.array_equal(episode(1201, push=pushes[0]), episode(1201))  # first candidate: the episode's own push
+    assert np.allclose(episode(1201)[6:9], target)
+    other = episode(1201, push=pushes[1])
+    assert np.allclose(other[3:6], before) and not np.allclose(other[6:9], target, atol=1e-4)
+    # the model inputs of the first candidate, built from the commanded path, match those of the measured path
+    assert np.allclose(X[0], arrays(episode(1201)[None])[0][0], atol=1e-3)

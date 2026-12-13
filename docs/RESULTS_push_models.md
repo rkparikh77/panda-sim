@@ -79,8 +79,49 @@ By the rule fixed in the plan (P2, P3 and one of P4, P5) the claim counts as rep
   uniform-pressure value from the paper would have given roughly 4.3 mm and 9.6 degrees there.
 - No independent reviewer has recomputed these numbers.
 
+## Stage 2: planning one push to a target pose
+
+Run 13 December 2026 against the stage 2 section of the plan (committed first, as `1520913`). Reproduce with
+`python -m panda_sim.push plan`. 200 trials; each model chose among the same 301 candidate pushes, one of which
+was the push that had made the target; the chosen push was then run in the simulator.
+
+Distance and turn error between where the block ended and the target:
+
+| Chosen with | Mean, mm | Mean, deg | 90th percentile, mm | Chose the push that made the target |
+|---|---|---|---|---|
+| Nothing done | 31.73 | 5.81 | | |
+| Analytical | 2.00 | 2.63 | 4.87 | 37% |
+| Network | 0.08 | 0.03 | 0.00 | 94.5% |
+| Residual | 0.00 | 0.00 | 0.00 | 100% |
+
+| | Prediction | Result |
+|---|---|---|
+| Q1 | Residual < network < analytical | **Held.** |
+| Q2 | Residual under 1.0 mm and 0.7 degrees; analytical 3 to 6 mm and 2 to 4 degrees | **Half.** Residual held. The analytical model did better than predicted in distance (2.00 mm) and was in range in turn (2.63 degrees). |
+| Q3 | Residual picks the target's push in at least half the trials, analytical in under a quarter | **Half.** Residual 100%; analytical 37%, not under 25%. |
+
+**This test is too easy to separate the two learned models.** With 300 random candidates the nearest wrong push
+is millimetres away from the right one, so any model accurate to well under that picks the right one, and the
+simulator then repeats it exactly. The zeros are a property of the test, not evidence of a perfect model.
+
+Outside the plan, run afterwards: the same trials with the target's own push removed, so every model must settle
+for the best of 300 random pushes.
+
+| Chosen with | Mean, mm | Mean, deg | 90th percentile, mm | 90th percentile, deg |
+|---|---|---|---|---|
+| Analytical | 2.93 | 4.29 | 5.42 | 8.98 |
+| Network | 2.25 | 2.14 | 3.74 | 4.59 |
+| Residual | 2.33 | 1.85 | 4.04 | 4.01 |
+
+Here the spacing of the candidates sets the result, about 2.3 mm for everyone. The learned models still halve
+the turn error of the analytical model, and they cannot be told apart from each other. A finer search over pushes
+(optimising the push rather than sampling 300) would be needed to show the residual's stage 1 lead at task level.
+
+Limits of stage 2: one trained model per kind (seed 0); targets are reachable by construction; one push, no
+replanning; the rod path used for choosing is predicted with a lag model, the same for all three.
+
 ## Next, if wanted
 
-The models differ by far more than the floor (4.26 against 0.42 mm), so the plan's condition for the planning
-stage is met: choose one open-loop push to bring the block to a target pose with each model, and score where the
-block really ends.
+- An independent recomputation of the numbers in all three studies.
+- A finer push search, so the planning test can separate the learned models.
+- A friction shift, the one condition where a model that cannot see friction should fail.
