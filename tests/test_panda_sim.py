@@ -4,7 +4,7 @@ import pytest
 
 from panda_sim.__main__ import make_control
 from panda_sim.baseline import BaselineStacker
-from panda_sim.env import MAX_JOINT_STEP, StackEnv, run_episode
+from panda_sim.env import ACC_MAX, MAX_JOINT_STEP, StackEnv, run_episode
 from panda_sim.kin import Kin, down_rot
 from panda_sim.scene import (BLOCK_SPACING, HOME_Q, MAX_REACH, OBSTACLE_CLEARANCE, SceneConfig, _layout, _rect_dist,
                              make_scene)
@@ -243,3 +243,18 @@ def test_baseline_leans_the_gripper_when_top_down_is_blocked():
     easy = BaselineStacker()
     run_episode(StackEnv(SceneConfig(seed=0)), easy)
     assert easy.tilts == [0, 0, 0]  # top-down is kept wherever it works
+
+
+def test_logged_acceleration_is_the_realised_change_in_velocity():
+    env = StackEnv(SceneConfig(obstacles=()))
+    env.apply(np.array([*(HOME_Q + 0.05), 1.0]))
+    worst, raw = 0.0, 0.0
+    for _ in range(env.substeps):
+        before = env.data.qvel[:7].copy()
+        env.pre_step()
+        mujoco.mj_step(env.model, env.data)
+        env.track_limits()
+        worst = max(worst, (np.abs(env.data.qvel[:7] - before) / env.model.opt.timestep / ACC_MAX).max())
+        raw = max(raw, (np.abs(env.data.qacc[:7]) / ACC_MAX).max())
+    assert env.limit_peaks["acc"] == pytest.approx(worst)
+    assert raw > 1.5 * worst  # data.qacc overstates it under the implicit integrator, which is why it is not used

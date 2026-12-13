@@ -130,8 +130,11 @@ MuJoCo model if you want to build your own.
 * `success`: `stacked` and `collision_steps == 0`.
 * `limit_peaks`: the worst joint position, velocity, acceleration and torque of the episode, each divided by
   the limit published for the Panda (velocity 2.175 / 2.61 rad/s, acceleration 7.5 to 20 rad/s², torque
-  87 / 12 Nm; source in `panda_sim/env.py`). A value over 1 is outside the limit. Torque is the servo torque
-  plus gravity compensation. Jerk and torque rate are not tracked. This is reported next to `success`, not
+  87 / 12 Nm; source in `panda_sim/env.py`). A value over 1 is outside the limit. Acceleration is the
+  change in velocity over a physics step. Torque is the servo torque plus gravity compensation as MuJoCo
+  computes it before integration; treat it as approximate. An inverse-dynamics cross-check agreed in free
+  motion (0.62× against 0.66×) but read up to 2.1× over whole episodes that include contact, and that
+  difference is unresolved. Jerk and torque rate are not tracked. This is reported next to `success`, not
   folded into it.
 
 ## Randomised physics
@@ -159,8 +162,8 @@ Result on the default configuration (3 blocks; box, wall and shelf), seeds 0 to 
 | stopped: no collision-free grasp | 19 | 3 (seeds 58, 142, 153) |
 | episodes that used a leaned grasp | 0 | 16 |
 
-Joint limits with leaned grasps, 200 seeds: velocity 0 episodes over (peak 0.46×), torque 0 (peak 0.86×),
-acceleration 197 (peak 6.0×), position 4 at 1.00× (IK solutions resting on a joint limit).
+Joint limits with leaned grasps, 200 seeds: velocity 0 episodes over (peak 0.46×), acceleration 0 (peak
+0.79×), torque 0 (peak 0.86×), position 4 at 1.00× (IK solutions resting on a joint limit).
 
 Two things learned on the way:
 
@@ -170,10 +173,13 @@ Two things learned on the way:
 * An earlier version of the scene generator showed a small cube slipping out of the gripper during a long
   carry in 1 of 50 scenes, so grasp stability is not guaranteed.
 
-The baseline is over the acceleration limit in almost every episode: mostly 1.1 to 1.2× on joint 2 at the
-start and end of moves. Its timing eases in and out but does not know the limits. Randomised physics did
-not change the score; on eight seeds, the worst corner of the range together (friction 0.5, mass 160 g,
-gripper ×0.5) dropped top-down success from 8 to 5.
+Randomised physics did not change the score; on eight seeds, the worst corner of the range together
+(friction 0.5, mass 160 g, gripper ×0.5) dropped top-down success from 8 to 5.
+
+Correction: an earlier version of this README said the baseline exceeded the acceleration limit in almost
+every episode, up to 8×. That was a logging error. The logger read MuJoCo's `data.qacc`, which under this
+model's implicit integrator is the acceleration before the servo's velocity damping is applied and is
+several times the realised value. Acceleration is now the measured change in velocity per physics step.
 
 Known limits of the baseline: the lean is about one axis only (no grasps from fully sideways, which the
 palm cannot do for a block on the table); obstacle geometry is taken from the simulator rather than

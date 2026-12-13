@@ -43,6 +43,7 @@ class StackEnv:
         self.collided = set()  # names of the geom pairs involved
         self.limit_peaks = dict.fromkeys(("pos", "vel", "acc", "torque"), 0.0)  # worst value / limit; over 1 is out
         self._ramp = np.zeros(7)
+        self._last_vel = np.zeros(7)
         self.ik_ok = True  # False after an end-effector action whose target IK could not reach (the arm holds)
 
     def obs(self):
@@ -109,9 +110,13 @@ class StackEnv:
         s, d, m = self.scene, self.data, self.model
         lo, hi = m.jnt_range[m.dof_jntid[s.arm_v]].T
         now = {"pos": np.abs(d.qpos[s.arm_q] - (lo + hi) / 2) / ((hi - lo) / 2),
-               "vel": np.abs(d.qvel[s.arm_v]) / VEL_MAX, "acc": np.abs(d.qacc[s.arm_v]) / ACC_MAX,
+               "vel": np.abs(d.qvel[s.arm_v]) / VEL_MAX,
+               # the change in velocity over the step. Not data.qacc: under the implicit integrator that is the
+               # acceleration before the servo's velocity damping is applied, several times the realised value
+               "acc": np.abs(d.qvel[s.arm_v] - self._last_vel) / m.opt.timestep / ACC_MAX,
                # what the motors supply: the servo torque plus the gravity compensation
                "torque": np.abs(d.qfrc_actuator[s.arm_v] + d.qfrc_gravcomp[s.arm_v]) / TAU_MAX}
+        self._last_vel = d.qvel[s.arm_v].copy()
         for k, v in now.items():
             self.limit_peaks[k] = max(self.limit_peaks[k], float(v.max()))
 
