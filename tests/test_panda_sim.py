@@ -160,6 +160,18 @@ def test_baseline_stacks_blocks_around_obstacles():
 
 
 def test_baseline_reports_failure_instead_of_hitting_things():
+    env = StackEnv(SceneConfig(seed=0, obstacles=("shelf",)))
+    under_shelf = env.scene.obstacle_boxes[2][0][:2]  # xy of the shelf's middle board
+    a = env.scene.block_q[env.scene.order[0]]
+    env.model.key_qpos[0, a:a + 2] = under_shelf  # no top-down grasp can reach a block in there
     policy = BaselineStacker()
-    result = run_episode(StackEnv(SceneConfig(seed=5)), policy)  # every grasp posture it tries is blocked
+    result = run_episode(env, policy)
     assert not result["success"] and result["collision_steps"] == 0 and policy.failure
+
+
+def test_unreachable_end_effector_target_is_reported():
+    env = StackEnv(SceneConfig(obstacles=()))
+    assert env.step({"pos": [0.5, 0.0, 0.3]})["ik_ok"]  # yaw left out: home yaw, so the wrist does not turn
+    assert abs(env.data.ctrl[6] - HOME_Q[6]) < 0.01
+    assert not env.step({"pos": [2.0, 0.0, 0.2]})["ik_ok"]
+    assert env.step(np.array([*HOME_Q, 1.0]))["ik_ok"]

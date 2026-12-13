@@ -88,7 +88,7 @@ class Kin:
         """True if the arm (and the held block, if any) touches anything. `ignore`: a block index to leave out."""
         return bool(self._contacts(q, held, ignore))
 
-    def edge_free(self, a, b, held=None, res=0.05):
+    def edge_free(self, a, b, held=None, res=0.02):  # rad between checks: about 1.5 cm of hand travel at full reach
         n = max(1, int(np.ceil(np.abs(b - a).max() / res)))
         return not any(self.in_collision(a + (b - a) * k / n, held) for k in range(1, n + 1))
 

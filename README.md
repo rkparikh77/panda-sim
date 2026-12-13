@@ -82,11 +82,13 @@ A policy is any callable `policy(obs) -> action`. Return `None` when you are don
 | `goal`, `order` | 3, n | where to stack, and block indices bottom to top |
 | `obstacle_pos`, `obstacle_yaw`, `obstacle_half` | m×3, m, m×3 | every obstacle box |
 | `t` | scalar | simulation time, s |
+| `ik_ok` | bool | `False` if the last end-effector action's target was unreachable (the arm then holds still) |
 
 An action is one of:
 
 * an array of 8: seven joint position targets (rad) and the gripper opening from 0 (closed) to 1 (open);
 * a dict `{"pos": [x, y, z], "yaw": rad, "grip": 0..1}`: a top-down pose for the grasp point, solved with IK.
+  `yaw` defaults to the home yaw, `pi/2`.
 
 Control runs at 50 Hz. Joint targets are rate-limited to 0.05 rad per step, so a far target is approached
 rather than jumped to.

@@ -68,9 +68,7 @@ def view(args):
             else:
                 env.apply(action)
         elif ep["done"] >= 0 and data.time > ep["done"] + 1.0:  # settled: score once
-            _report({"seed": env.cfg.seed, "success": env.success(), "stacked": env.stacked(),
-                     "collision_steps": env.collision_steps, "collided": sorted(env.collided),
-                     "steps": round(ep["done"] / env.dt)}, policy)
+            _report(env.result(round(ep["done"] / env.dt)), policy)
             ep["done"] = -1
 
     mujoco.set_mjcb_control(control)
@@ -126,6 +124,8 @@ def main():
             c.add_argument("--out", default="frames")
             c.add_argument("--every", type=int, default=100)
     args = p.parse_args()
+    if args.blocks < 1:
+        p.error("--blocks must be at least 1")
     args.fn(args)
 
 

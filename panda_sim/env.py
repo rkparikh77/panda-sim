@@ -14,7 +14,8 @@ class StackEnv:
 
     An action is either
       * an array of 8: seven joint position targets (rad) and the gripper opening in [0, 1], or
-      * a dict {"pos": xyz, "yaw": rad, "grip": [0, 1]}: a top-down grasp-point target, solved with IK.
+      * a dict {"pos": xyz, "yaw": rad, "grip": [0, 1]}: a top-down grasp-point target, solved with IK
+        (yaw defaults to the home yaw, pi/2; obs["ik_ok"] says whether the last target was reachable).
     """
 
     def __init__(self, cfg: SceneConfig = SceneConfig(), substeps=10):
@@ -36,6 +37,7 @@ class StackEnv:
         """Start-of-episode bookkeeping, separate from reset so the viewer can restart an episode itself."""
         self.collision_steps = 0  # control steps with the arm or a block touching an obstacle (or the arm the table)
         self.collided = set()  # names of the geom pairs involved
+        self.ik_ok = True  # False after an end-effector action whose target IK could not reach (the arm holds)
 
     def obs(self):
         s, d = self.scene, self.data
@@ -43,7 +45,7 @@ class StackEnv:
         mujoco.mju_mat2Quat(quat, d.site_xmat[s.site])
         pos = np.array([d.qpos[a:a + 3] for a in s.block_q])
         return {
-            "t": d.time,
+            "t": d.time, "ik_ok": self.ik_ok,
             "q": d.qpos[s.arm_q].copy(), "dq": d.qvel[s.arm_v].copy(),
             "grip_width": float(d.qpos[s.finger_q].sum()),
             "ee_pos": d.site_xpos[s.site].copy(), "ee_quat": quat,
@@ -59,11 +61,12 @@ class StackEnv:
         """Writes an action to the actuators without stepping physics."""
         s, d = self.scene, self.data
         if isinstance(action, dict):
-            q = self.kin.ik(np.asarray(action["pos"], float), action.get("yaw", 0.0), d.qpos[s.arm_q])
+            q = self.kin.ik(np.asarray(action["pos"], float), action.get("yaw", np.pi / 2), d.qpos[s.arm_q])
+            self.ik_ok = q is not None
             q = d.ctrl[:7] if q is None else q  # unreachable target: hold
             grip = action.get("grip", 1.0)
         else:
-            q, grip = np.asarray(action[:7], float), action[7]
+            q, grip, self.ik_ok = np.asarray(action[:7], float), action[7], True
         d.ctrl[:7] += np.clip(q - d.ctrl[:7], -MAX_JOINT_STEP, MAX_JOINT_STEP)
         d.ctrl[7] = 255 * float(np.clip(grip, 0, 1))
 
@@ -107,6 +110,10 @@ class StackEnv:
     def success(self):
         return self.stacked() and self.collision_steps == 0
 
+    def result(self, steps):
+        return {"seed": self.cfg.seed, "success": self.success(), "stacked": self.stacked(),
+                "collision_steps": self.collision_steps, "collided": sorted(self.collided), "steps": steps}
+
 
 def run_episode(env, policy, max_steps=4000, on_step=None):
     """Runs `policy(obs) -> action` until it returns None (done) or max_steps, lets things settle, then scores."""
@@ -126,5 +133,4 @@ def run_episode(env, policy, max_steps=4000, on_step=None):
         env.step(hold)
         if on_step:
             on_step(env)
-    return {"seed": env.cfg.seed, "success": env.success(), "stacked": env.stacked(),
-            "collision_steps": env.collision_steps, "collided": sorted(env.collided), "steps": steps}
+    return env.result(steps)
