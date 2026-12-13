@@ -53,6 +53,7 @@ Options shared by all three commands:
 | `--blocks N` | 3 | number of blocks |
 | `--obstacles LIST` | `box,wall,shelf` | comma list from `box`, `wall`, `shelf`; `''` for an empty table |
 | `--policy P` | `baseline` | `baseline`, `none` (arm holds still, for free play), or `module:Class` |
+| `--randomize` | off | draw block mass and friction, gripper stiffness and joint damping from the seed |
 
 `eval` takes `--seeds N` and `--start S`; `view` and `render` take `--seed S`.
 
@@ -91,7 +92,8 @@ An action is one of:
   `yaw` defaults to the home yaw, `pi/2`.
 
 Control runs at 50 Hz. Joint targets are rate-limited to 0.05 rad per step, so a far target is approached
-rather than jumped to.
+rather than jumped to, and each command is ramped across the ten physics steps of a control step instead
+of applied as a jump.
 
 ```python
 # my_policy.py
@@ -126,6 +128,18 @@ MuJoCo model if you want to build your own.
 * `collision_steps`: control steps in which the arm or a block touched an obstacle, or the arm (other than
   its base) touched the table. Counted from the simulated contacts at every physics step.
 * `success`: `stacked` and `collision_steps == 0`.
+* `limit_peaks`: the worst joint position, velocity, acceleration and torque of the episode, each divided by
+  the limit published for the Panda (velocity 2.175 / 2.61 rad/s, acceleration 7.5 to 20 rad/s², torque
+  87 / 12 Nm; source in `panda_sim/env.py`). A value over 1 is outside the limit. Torque is the servo torque
+  plus gravity compensation. Jerk and torque rate are not tracked. This is reported next to `success`, not
+  folded into it.
+
+## Randomised physics
+
+`--randomize` (or `SceneConfig(randomize=True)`) draws, from the seed and without changing the layout:
+block mass 40 to 160 g, block friction 0.5 to 1.2, gripper stiffness ×0.5 to ×1.5 and arm joint damping
+×0.7 to ×1.3. The values are in `env.scene.physics` and are not in the observation. The ranges are a
+choice made for this testbed, not measurements of any physical setup.
 
 ## Baseline
 
@@ -139,12 +153,19 @@ Result on the default configuration (3 blocks; box, wall and shelf), seeds 0 to 
 | | |
 |---|---|
 | success | 45 / 50 |
+| success with `--randomize` | 45 / 50 (the same five seeds fail) |
 | episodes with a collision | 0 / 50 |
+| episodes over a joint limit | position 0, velocity 0 (peak 0.46×), torque 0 (peak 0.73×), acceleration 47 (peak 8.2×) |
 | stopped: no collision-free grasp found (seeds 1, 5, 17, 29, 36) | 5 |
 
 In those five, an obstacle stands where the forearm has to pass for a top-down grasp, at every posture the
 baseline tries. An earlier version of the scene generator also showed a small cube slipping out of the
 gripper during a long carry in 1 of 50 scenes, so grasp stability is not guaranteed.
+
+The baseline is over the acceleration limit in almost every episode: mostly 1.1 to 1.2× on joint 2 at the
+start and end of moves, with larger peaks at path corners. Its timing eases in and out but does not know
+the limits. Randomised physics did not change the score over these 50 draws; on eight seeds, the worst
+corner of the range together (friction 0.5, mass 160 g, gripper ×0.5) dropped it from 8 to 5.
 
 Known limits of the baseline: top-down grasps only; obstacle geometry is taken from the simulator rather
 than sensed; planning keeps a 1.5 cm margin but the servo tracking error is not modelled; paths are not

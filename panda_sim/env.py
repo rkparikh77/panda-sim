@@ -7,6 +7,10 @@ from .scene import SceneConfig, make_scene
 
 XY_TOL, Z_TOL, REST_SPEED = 0.02, 0.01, 0.05  # success tolerances (m, m, m/s)
 MAX_JOINT_STEP = 0.05  # rad per control step: the servos are stiff, so far targets are rate-limited
+# Joint-space limits published for the Panda (FER): https://frankarobotics.github.io/docs/robot_specifications.html
+VEL_MAX = np.array([2.175, 2.175, 2.175, 2.175, 2.61, 2.61, 2.61])  # rad/s
+ACC_MAX = np.array([15, 7.5, 10, 12.5, 15, 20, 20])  # rad/s^2
+TAU_MAX = np.array([87, 87, 87, 87, 12, 12, 12])  # Nm
 
 
 class StackEnv:
@@ -37,6 +41,8 @@ class StackEnv:
         """Start-of-episode bookkeeping, separate from reset so the viewer can restart an episode itself."""
         self.collision_steps = 0  # control steps with the arm or a block touching an obstacle (or the arm the table)
         self.collided = set()  # names of the geom pairs involved
+        self.limit_peaks = dict.fromkeys(("pos", "vel", "acc", "torque"), 0.0)  # worst value / limit; over 1 is out
+        self._ramp = np.zeros(7)
         self.ik_ok = True  # False after an end-effector action whose target IK could not reach (the arm holds)
 
     def obs(self):
@@ -67,15 +73,23 @@ class StackEnv:
             grip = action.get("grip", 1.0)
         else:
             q, grip, self.ik_ok = np.asarray(action[:7], float), action[7], True
-        d.ctrl[:7] += np.clip(q - d.ctrl[:7], -MAX_JOINT_STEP, MAX_JOINT_STEP)
+        # ramp to the target over the coming physics steps: a 50 Hz staircase into the stiff servos is a torque
+        # jolt at every control tick, far over the arm's acceleration limit
+        self._ramp = np.clip(q - d.ctrl[:7], -MAX_JOINT_STEP, MAX_JOINT_STEP) / self.substeps
         d.ctrl[7] = 255 * float(np.clip(grip, 0, 1))
+
+    def pre_step(self):
+        """Call before every physics step: advances the joint command along its ramp."""
+        self.data.ctrl[:7] += self._ramp
 
     def step(self, action):
         self.apply(action)
         hit = False
         for _ in range(self.substeps):
+            self.pre_step()
             mujoco.mj_step(self.model, self.data)
             hit |= self._check_contacts()
+            self.track_limits()
         self.collision_steps += hit
         return self.obs()
 
@@ -89,6 +103,17 @@ class StackEnv:
                 self.collided.add(tuple(sorted((self._name(g1), self._name(g2)))))
                 hit = True
         return hit
+
+    def track_limits(self):
+        """Updates the peak joint position, velocity, acceleration and torque, each as a fraction of its limit."""
+        s, d, m = self.scene, self.data, self.model
+        lo, hi = m.jnt_range[m.dof_jntid[s.arm_v]].T
+        now = {"pos": np.abs(d.qpos[s.arm_q] - (lo + hi) / 2) / ((hi - lo) / 2),
+               "vel": np.abs(d.qvel[s.arm_v]) / VEL_MAX, "acc": np.abs(d.qacc[s.arm_v]) / ACC_MAX,
+               # what the motors supply: the servo torque plus the gravity compensation
+               "torque": np.abs(d.qfrc_actuator[s.arm_v] + d.qfrc_gravcomp[s.arm_v]) / TAU_MAX}
+        for k, v in now.items():
+            self.limit_peaks[k] = max(self.limit_peaks[k], float(v.max()))
 
     def _name(self, g):
         return self.model.geom(g).name or self.model.body(self.model.geom_bodyid[g]).name
@@ -112,7 +137,8 @@ class StackEnv:
 
     def result(self, steps):
         return {"seed": self.cfg.seed, "success": self.success(), "stacked": self.stacked(),
-                "collision_steps": self.collision_steps, "collided": sorted(self.collided), "steps": steps}
+                "collision_steps": self.collision_steps, "collided": sorted(self.collided), "steps": steps,
+                "limit_peaks": dict(self.limit_peaks)}
 
 
 def run_episode(env, policy, max_steps=4000, on_step=None):

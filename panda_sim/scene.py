@@ -20,6 +20,7 @@ class SceneConfig:
     n_blocks: int = 3
     block_half: tuple = (0.02, 0.028)  # cube half-size range in metres; the gripper opens to 0.08
     obstacles: tuple = ("box", "wall", "shelf")  # any subset; () for an empty table
+    randomize: bool = False  # draw block mass and friction, gripper stiffness and joint damping from the seed
 
 
 @dataclass
@@ -39,6 +40,7 @@ class Scene:
     kind: np.ndarray  # per geom: 0 table/floor, 1 robot, 2 block, 3 obstacle
     geom_block: np.ndarray  # per geom: block index or -1
     link0_geoms: np.ndarray
+    physics: dict  # the physical parameters in use; hidden from the policy's observation
 
 
 def _rect_dist(p, rect):
@@ -140,9 +142,26 @@ def make_scene(cfg: SceneConfig = SceneConfig()) -> Scene:
         b = w.add_body(name=f"block{i}", pos=[*block_xy[i], half[i]], quat=_yaw_quat(yaws[i]))
         b.add_freejoint()
         # condim 4 adds torsional friction, so a pinched cube cannot pivot about the finger axis when the arm stops
+        # priority 1: the block's friction is used in contacts, not the larger of the two surfaces' values
         b.add_geom(name=f"block{i}", type=BOX, size=[half[i]] * 3, mass=0.08, condim=4, friction=[1, 0.02, 0.0001],
-                   rgba=[*COLORS[i % len(COLORS)], 1])
+                   priority=1, rgba=[*COLORS[i % len(COLORS)], 1])
     m = spec.compile()
+
+    n = cfg.n_blocks
+    physics = {"block_mass": np.full(n, 0.08), "block_friction": np.ones(n), "grip_stiffness": 1.0,
+               "joint_damping": 1.0}
+    if cfg.randomize:  # ranges are a choice, not measurements of any real setup
+        rng = np.random.default_rng([cfg.seed, 1])  # own stream: the layout stays the same as without randomize
+        physics = {"block_mass": 0.08 * rng.uniform(0.5, 2.0, n), "block_friction": rng.uniform(0.5, 1.2, n),
+                   "grip_stiffness": rng.uniform(0.5, 1.5), "joint_damping": rng.uniform(0.7, 1.3)}
+    for i in range(n):
+        body, scale = m.body(f"block{i}").id, physics["block_mass"][i] / 0.08
+        m.body_mass[body] *= scale
+        m.body_inertia[body] *= scale
+        m.geom_friction[m.geom(f"block{i}").id, 0] = physics["block_friction"][i]
+    m.actuator_gainprm[7, 0] *= physics["grip_stiffness"]
+    m.actuator_biasprm[7, 1:3] *= physics["grip_stiffness"]
+    m.dof_damping[:7] *= physics["joint_damping"]
 
     kind = np.zeros(m.ngeom, int)
     geom_block = np.full(m.ngeom, -1)
@@ -165,4 +184,5 @@ def make_scene(cfg: SceneConfig = SceneConfig()) -> Scene:
         arm_q=m.jnt_qposadr[arm], arm_v=m.jnt_dofadr[arm], finger_q=m.jnt_qposadr[fingers],
         block_q=m.jnt_qposadr[blocks], block_v=m.jnt_dofadr[blocks], site=m.site("grasp").id,
         kind=kind, geom_block=geom_block, link0_geoms=np.flatnonzero(m.geom_bodyid == robot_root),
+        physics=physics,
     )

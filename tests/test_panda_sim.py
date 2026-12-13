@@ -190,3 +190,35 @@ def test_viewer_loop_stacks_and_restarts_after_a_plain_reset(capsys):
             mujoco.mj_resetData(env.model, env.data)  # what the viewer's Reset button does: arm at all zeros
     finally:
         mujoco.set_mjcb_control(None)
+
+
+def test_randomize_changes_physics_but_not_layout_and_is_reproducible():
+    plain, a, b, c = (make_scene(SceneConfig(seed=s, randomize=r)) for s, r in ((4, False), (4, True), (4, True), (5, True)))
+    assert plain.obstacle_boxes == a.obstacle_boxes and np.array_equal(plain.model.key_qpos, a.model.key_qpos)
+    assert np.array_equal(a.physics["block_mass"], b.physics["block_mass"]) and a.physics["grip_stiffness"] == b.physics["grip_stiffness"]
+    assert not np.array_equal(a.physics["block_mass"], c.physics["block_mass"])
+    body, geom = a.model.body("block0").id, a.model.geom("block0").id
+    assert a.model.body_mass[body] == pytest.approx(a.physics["block_mass"][0]) and a.model.body_mass[body] != 0.08
+    assert a.model.geom_friction[geom, 0] == a.physics["block_friction"][0]
+    assert a.model.actuator_biasprm[7, 1] == pytest.approx(plain.model.actuator_biasprm[7, 1] * a.physics["grip_stiffness"])
+    assert plain.model.body_mass[body] == pytest.approx(0.08) and plain.model.geom_friction[geom, 0] == 1.0
+
+
+def test_limit_logger_flags_a_violent_command_and_passes_a_still_arm():
+    env = StackEnv(SceneConfig(obstacles=()))
+    for _ in range(25):
+        env.step(np.array([*HOME_Q, 1.0]))
+    assert max(env.limit_peaks.values()) < 1  # holding still is inside every limit
+    for _ in range(25):
+        env.step(np.array([HOME_Q[0] + 2.0, *HOME_Q[1:], 1.0]))  # rate limit allows 2.5 rad/s; the arm's limit is 2.175
+    assert env.limit_peaks["vel"] > 1 and env.limit_peaks["acc"] > 1
+    assert env.result(0)["limit_peaks"] == env.limit_peaks
+    env.reset()
+    assert max(env.limit_peaks.values()) == 0
+
+
+def test_joint_command_ramps_within_a_control_step():
+    env = StackEnv(SceneConfig(obstacles=()))
+    env.apply(np.array([HOME_Q[0] + 1.0, *HOME_Q[1:], 1.0]))
+    env.pre_step()
+    assert env.data.ctrl[0] == pytest.approx(MAX_JOINT_STEP / env.substeps)  # a tenth of the step, not all at once

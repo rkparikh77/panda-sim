@@ -31,13 +31,14 @@ def _policy(spec):
 
 def _config(args, seed):
     obstacles = tuple(o for o in args.obstacles.split(",") if o)
-    return SceneConfig(seed=seed, n_blocks=args.blocks, obstacles=obstacles)
+    return SceneConfig(seed=seed, n_blocks=args.blocks, obstacles=obstacles, randomize=args.randomize)
 
 
 def _report(r, policy):
     why = getattr(policy, "failure", None)
     print(f"seed {r['seed']:3d}  success={r['success']}  stacked={r['stacked']}  "
-          f"collision_steps={r['collision_steps']}  steps={r['steps']}"
+          f"collision_steps={r['collision_steps']}  steps={r['steps']}  limits "
+          + " ".join(f"{k}={v:.2f}" for k, v in r["limit_peaks"].items())
           + (f"  touched={r['collided']}" if r["collided"] else "") + (f"  ({why})" if why else ""))
 
 
@@ -61,7 +62,9 @@ def make_control(env, policy):
                 policy.reset(env)
             ep.update(t=data.time - env.dt, done=None)
         ep["hit"] |= env._check_contacts()
+        env.track_limits()
         if data.time - ep["t"] < env.dt - 1e-9:
+            env.pre_step()
             return
         ep["t"] = data.time
         env.collision_steps += ep["hit"]
@@ -70,11 +73,13 @@ def make_control(env, policy):
             action = policy(env.obs())
             if action is None:
                 ep["done"] = data.time
+                env._ramp[:] = 0  # hold the last command
             else:
                 env.apply(action)
         elif ep["done"] >= 0 and data.time > ep["done"] + 1.0:  # settled: score once
             _report(env.result(round(ep["done"] / env.dt)), policy)
             ep["done"] = -1
+        env.pre_step()
 
     return control
 
@@ -97,6 +102,9 @@ def evaluate(args):
     print(f"\nsuccess {sum(r['success'] for r in results)}/{n}   stacked {sum(r['stacked'] for r in results)}/{n}   "
           f"episodes with a collision {sum(r['collision_steps'] > 0 for r in results)}/{n}   "
           f"collision steps {sum(r['collision_steps'] for r in results)}")
+    print("episodes over a joint limit:  " + "   ".join(
+        f"{k} {sum(r['limit_peaks'][k] > 1 for r in results)}/{n} (worst {max(r['limit_peaks'][k] for r in results):.2f}x)"
+        for k in results[0]["limit_peaks"]))
 
 
 def render(args):
@@ -127,6 +135,7 @@ def main():
         c.add_argument("--blocks", type=int, default=3)
         c.add_argument("--obstacles", default="box,wall,shelf", help="comma list of box, wall, shelf; '' for none")
         c.add_argument("--policy", default="baseline", help="baseline, none, or module:Class of your own policy")
+        c.add_argument("--randomize", action="store_true", help="randomise block mass/friction, grip and damping")
         if name == "eval":
             c.add_argument("--seeds", type=int, default=20)
             c.add_argument("--start", type=int, default=0)
