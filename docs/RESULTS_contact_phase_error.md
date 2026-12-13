@@ -92,7 +92,7 @@ One of five predictions held in part; none held fully.
 - The shift test did not test robustness, for the reason given under P4. A shift that matters here would
   change the servo gains, the payload or the command timing.
 - No independent reviewer has recomputed these numbers yet.
-- Prior art: see the plan. The novelty search had not reported when this was written.
+- Prior art: see the section below, added when the novelty search reported.
 
 ## What this changes
 
@@ -101,3 +101,27 @@ One of five predictions held in part; none held fully.
 2. A learned model needs a task where the classical model is wrong for a reason other than lag. Candidates
    on this testbed: pushing a block that is not gripped, a deliberately weak grasp that slips, or stacks that
    topple.
+
+## Prior art (novelty search, added after the results)
+
+A targeted search (27 web searches, about 50 pages opened; most read through a summarising tool, several at
+abstract level only) returned "partly done" for both parts. Nothing here should be called new without
+reading these papers in full.
+
+- **Error split by phase or contact event.** Closest: Abbas, "Predictive Sensitivity Across Contact
+  Transitions in a Video World Model" (NeurIPS 2026 workshop poster, abstract only), which splits a video
+  model's error at contact onset against release; Zi et al., "When Latent Linearity Helps" (same workshop,
+  abstract only); Hitzler, Meier, Schaal and Asfour 2019, stage-wise error of inverse dynamics models over
+  approach, grasp-lift, place and retract on a real arm (read in full; torques, not a forward model). Not
+  found in this search: one study with a state-based forward model, the whole pick-and-place cycle with
+  free-space phases as the reference, and a physics shift.
+- **Classical in free space, learned near contact.** Closest: Seker and Kroemer (arXiv 2403.11313, read in
+  full), which on a Franka selects among an analytical model, a learned outcome predictor and a simulator
+  using learned estimates of model deviation; LaGrassa and Kroemer (arXiv 2206.05573) on model
+  preconditions; Saleem and Likhachev (arXiv 2003.06743), cheap model in free space and simulation only for
+  interactions. A reviewer would most likely call a contact-gated hybrid planner "Seker and Kroemer with a
+  hand-coded precondition".
+
+Given the results above, the second point is moot for block stacking. The first matters if the measurement
+is repeated on a harder task: the per-phase table would need to be positioned against Abbas and Hitzler et al.
+Full notes: `research_notes/Panda world models and residual RL/novelty_contact_phase_hybrid.md` (not committed).

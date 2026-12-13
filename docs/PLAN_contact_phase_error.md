@@ -68,3 +68,6 @@ learned model only near contact. The measurement decides whether that planner is
 - One model family and size. A different architecture could order the phases differently.
 - Prior art: the literature review did not find a per-phase error measurement on an arm task. A targeted
   novelty search is running; its verdict will be appended here and no novelty is claimed until then.
+
+Added after the run: the novelty search returned "partly done" for both the measurement and the hybrid
+planner. Details and the closest papers are in `RESULTS_contact_phase_error.md`.
