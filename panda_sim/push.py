@@ -35,8 +35,8 @@ def _sample(seed):
     return p0, yaw, _random_push(rng)
 
 
-def _random_push(rng):
-    return (int(rng.integers(4)), rng.uniform(-0.8, 0.8), rng.uniform(-np.pi / 6, np.pi / 6), rng.uniform(0.04, 0.12))
+def _random_push(rng, slow=0.04):
+    return (int(rng.integers(4)), rng.uniform(-0.8, 0.8), rng.uniform(-np.pi / 6, np.pi / 6), rng.uniform(slow, 0.12))
 
 
 def _command(h, p0, yaw, push, dt=0.02):
@@ -46,33 +46,60 @@ def _command(h, p0, yaw, push, dt=0.02):
     return p0 + out * (h + ROD_RADIUS + 0.005) + _rot(np.pi / 2) @ out * off * h, _rot(ang) @ -out * speed * dt
 
 
-def episode(seed, nudge=0.0, push=None):
-    """One push: the episode's own, or `push` on the same block. Returns half-width, face offset (half-widths),
-    direction off the face normal (rad), the block's start (x, y, yaw), its end (x, y, yaw) and the rod's measured
-    path (41 x 2)."""
-    env = StackEnv(SceneConfig(seed=seed, n_blocks=1, obstacles=(), rod=True))
-    s, d, m = env.scene, env.data, env.model
-    h = s.block_half[0]
-    p0, yaw, own = _sample(seed)
-    _, off, ang, _ = push = own if push is None else push
-    start, step = _command(h, p0, yaw, push, env.dt)
-    m.geom_friction[m.geom("block0").id, 0] = TABLE_MU
-    a, z = s.block_q[0], ROD_TIP + 0.003
-    d.qpos[a:a + 7] = [p0[0] + nudge, p0[1], h, np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)]
+def _pose(env):
+    d, a = env.data, env.scene.block_q[0]
+    return np.array([*d.qpos[a:a + 2], 2 * np.arctan2(d.qpos[a + 6], d.qpos[a + 3])])
+
+
+def push_once(env, push, at=None):
+    """One push on the block where it lies (the command is laid out from the pose `at` if given). The arm is placed
+    at the start, not driven there. Returns the block's pose before and after and the rod's measured path
+    (41 x 2), or None if the arm cannot reach."""
+    s, d = env.scene, env.data
+    at = _pose(env) if at is None else at
+    start, step = _command(s.block_half[0], at[:2], at[2], push, env.dt)
+    z = ROD_TIP + 0.003
     q = env.kin.ik(np.array([*start, z]), np.pi / 2, HOME_Q)
+    if q is None:
+        return None
     d.qpos[s.arm_q] = d.ctrl[:7] = q
-    mujoco.mj_forward(m, d)
-    pose = lambda: np.array([*d.qpos[a:a + 2], 2 * np.arctan2(d.qpos[a + 6], d.qpos[a + 3])])
+    d.qvel[s.arm_v] = 0
+    mujoco.mj_forward(env.model, d)
     for _ in range(10):
         env.step(np.array([*q, 1.0]))
-    before, rod = pose(), [d.site_xpos[s.site][:2].copy()]
+    before, rod = _pose(env), [d.site_xpos[s.site][:2].copy()]
     for k in range(1, 41):  # 0.5 s of pushing, then 0.3 s for the arm to catch up and the block to stop
         if k <= 25:
             q = env.kin.ik(np.array([*(start + step * k), z]), np.pi / 2, q)
+            if q is None:
+                return None
         env.step(np.array([*q, 1.0]))
         rod.append(d.site_xpos[s.site][:2].copy())
+    return before, _pose(env), np.array(rod)
+
+
+def _env(seed, mu):
+    env = StackEnv(SceneConfig(seed=seed, n_blocks=1, obstacles=(), rod=True))
+    env.model.geom_friction[env.model.geom("block0").id, 0] = mu
+    return env
+
+
+def _place(env, pose):
+    a = env.scene.block_q[0]
+    env.data.qpos[a:a + 7] = [pose[0], pose[1], env.scene.block_half[0], np.cos(pose[2] / 2), 0, 0, np.sin(pose[2] / 2)]
+
+
+def episode(seed, nudge=0.0, push=None, mu=TABLE_MU):
+    """One push: the episode's own, or `push` on the same block. Returns half-width, face offset (half-widths),
+    direction off the face normal (rad), the block's start (x, y, yaw), its end (x, y, yaw) and the rod's measured
+    path (41 x 2)."""
+    env = _env(seed, mu)
+    p0, yaw, own = _sample(seed)
+    _, off, ang, _ = push = own if push is None else push
+    _place(env, [p0[0] + nudge, p0[1], yaw])
+    before, after, rod = push_once(env, push, at=[*p0, yaw])
     assert env.collision_steps == 0, f"seed {seed}: the rod touched the table"
-    return np.array([h, off, ang, *before, *pose(), *np.ravel(rod)])
+    return np.array([env.scene.block_half[0], off, ang, *before, *after, *np.ravel(rod)])
 
 
 def load(split):
@@ -86,13 +113,13 @@ def load(split):
     return np.load(path)
 
 
-def analytical(h, pose, rod, mu=ROD_MU, sub=20):
+def analytical(h, pose, rod, mu=ROD_MU, sub=20, table=TABLE_MU):
     """Quasi-static push model of Kloss et al. (arXiv 1710.04102, eqs 1-10), integrated along the rod's path.
 
     l, the ratio of the block's largest friction torque to its largest friction force, is taken from this
     simulator's contact model: a box rests on its four corners, each with torsional friction. Nothing is fitted.
     """
-    l2 = 2 * h * h + (TORSION / TABLE_MU) ** 2  # sliding and torsional friction combine as an ellipse at each corner
+    l2 = 2 * h * h + (TORSION / table) ** 2  # sliding and torsional friction combine as an ellipse at each corner
     p, yaw = np.array(pose[:2], float), float(pose[2])
     for a, b in zip(rod[:-1], rod[1:]):
         u = (b - a) / sub
@@ -121,10 +148,11 @@ def analytical(h, pose, rod, mu=ROD_MU, sub=20):
     return np.array([*p, yaw])
 
 
-def arrays(D):
+def arrays(D, table=TABLE_MU, sub=20):
     """Inputs, targets and the analytical prediction of the targets, all in the block's starting frame.
 
     Inputs: half-width, the rod's start and its net displacement. Targets: block displacement (m) and turn (rad).
+    `table` is the table friction the analytical model assumes; None skips that model (zeros).
     """
     X, Y, A = [], [], []
     for row in D:
@@ -133,7 +161,7 @@ def arrays(D):
         frame = lambda end: np.array([*R @ (end[:2] - before[:2]), _wrap(end[2] - before[2])])
         X.append([h, *R @ (rod[0] - before[:2]), *R @ (rod[-1] - rod[0])])
         Y.append(frame(after))
-        A.append(frame(analytical(h, before, rod)))
+        A.append(frame(analytical(h, before, rod, sub=sub, table=table)) if table else np.zeros(3))
     return np.array(X), np.array(Y), np.array(A)
 
 
@@ -149,7 +177,32 @@ def fit(Xt, Yt, At, Xv, Yv, Av, seed, residual):
         Xt, Yt, Xv, Yv = np.c_[Xt, At], Yt - At, np.c_[Xv, Av], Yv - Av
     model = Model(seed, hidden=128)
     model.fit(Xt, Yt, Xv, Yv, epochs=int(np.ceil(3000 / np.ceil(len(Xt) / 1024))))  # about 3,000 gradient steps
-    return lambda X, A: model(np.c_[X, A]) + A if residual else model(X)
+    return Fit(model, residual)
+
+
+class Fit:
+    """A trained push model as predict(X, A). A class, not a closure, so it can be sent to worker processes."""
+
+    def __init__(self, model, residual):
+        self.model, self.residual = model, residual
+
+    def __call__(self, X, A):
+        return self.model(np.c_[X, A]) + A if self.residual else self.model(X)
+
+
+def physics_only(X, A):
+    return A
+
+
+def _lagged(h, pose, push):
+    """The rod's path for a push not yet made: its command, followed with the servo's 0.1 s lag."""
+    start, step = _command(h, pose[:2], pose[2], push)
+    r, rod = start, [start]
+    for k in range(1, 41):
+        cmd = start + step * min(k, 25)
+        r = cmd - (cmd - r) * np.exp(-0.02 / 0.1)
+        rod.append(r)
+    return rod
 
 
 def candidates(seed, n=300):
@@ -164,13 +217,7 @@ def candidates(seed, n=300):
     rows = []
     pushes = [_sample(seed)[2]] + [_random_push(rng) for _ in range(n)]
     for push in pushes:
-        start, step = _command(h, before[:2], before[2], push)
-        r, rod = start, [start]
-        for k in range(1, 41):  # the rod's path is not known yet: its command, followed with the servo's 0.1 s lag
-            cmd = start + step * min(k, 25)
-            r = cmd - (cmd - r) * np.exp(-0.02 / 0.1)
-            rod.append(r)
-        rows.append([*row[:9], *np.ravel(rod)])
+        rows.append([*row[:9], *np.ravel(_lagged(h, before, push))])
     X, Y, A = arrays(np.array(rows))
     return pushes, X, Y[0], A, before, row[6:9]
 
@@ -178,7 +225,7 @@ def candidates(seed, n=300):
 def plan():
     """Stage 2: each model chooses one push to bring the block to a target pose; the push is run and scored."""
     (Xt, Yt, At), (Xv, Yv, Av) = (arrays(load(k)) for k in ("train", "val"))
-    models = {"analytical": lambda X, A: A, "network": fit(Xt, Yt, At, Xv, Yv, Av, 0, False),
+    models = {"analytical": physics_only, "network": fit(Xt, Yt, At, Xv, Yv, Av, 0, False),
               "residual": fit(Xt, Yt, At, Xv, Yv, Av, 0, True)}
     seeds = range(50000, 50200)
     with Pool() as pool:
@@ -199,6 +246,82 @@ def plan():
             print(name, res[name], flush=True)
     print("nothing", res["nothing"])
     (DATA / "push_plan_results.json").write_text(json.dumps(res, indent=1))
+
+
+TURN = 0.1  # metres of distance that a radian of turn error costs when choosing a push
+TOL = (0.001, np.radians(1))  # distance and turn within which a multi-push trial counts as at the target
+FINE = 0.012  # m/s: the slowest push of the multi-push study, a block travel of about 1 mm
+BOX = np.array([[0.44, 0.56], [-0.10, 0.10]])  # where block starts and targets are drawn (x, y)
+
+
+def gap(pose, target):
+    """Distance (m) and turn (rad) between two block poses. A cube looks the same every quarter turn."""
+    return np.linalg.norm(pose[:2] - target[:2]), abs((pose[2] - target[2] + np.pi / 4) % (np.pi / 2) - np.pi / 4)
+
+
+def cost(pose, target):
+    d, turn = gap(pose, target)
+    return d + TURN * turn
+
+
+def trial(seed):
+    """Block start and target pose of a multi-push trial: 6 to 15 cm apart, any yaw, drawn independently."""
+    rng = np.random.default_rng([seed, 5])
+    draw = lambda: np.array([*rng.uniform(BOX[:, 0], BOX[:, 1]), rng.uniform(0, 2 * np.pi)])
+    while True:
+        start, target = draw(), draw()
+        if 0.06 <= np.linalg.norm(start[:2] - target[:2]) <= 0.15:
+            return start, target
+
+
+def guesses(h, pose, pushes, predict, table):
+    """Where `predict` says each push would leave a block now at `pose` (n x 3, world frame)."""
+    rows = [[h, 0, 0, *pose, *pose, *np.ravel(_lagged(h, pose, push))] for push in pushes]
+    X, _, A = arrays(np.array(rows), table, sub=5)  # coarser integration than the study's 20: 3 micrometres apart
+    out = predict(X, A)
+    return np.c_[pose[:2] + out[:, :2] @ _rot(pose[2]).T, pose[2] + out[:, 2]]
+
+
+def chase(seed, predict, mu=TABLE_MU, table=TABLE_MU, blind=False, n=300, budget=15, tol=TOL, guess=guesses):
+    """Pushes a block toward a target pose, each push the best of n random ones by the cost `predict` expects.
+
+    Replanning (default): after every push the block's pose is measured and the next push planned from it.
+    Blind: the planner never looks; it plans every push from where its own predictions say the block is.
+    `mu` is the table friction of the scene, `table` the one the analytical model assumes (None: model not used).
+    Returns why it stopped (within `tol` as far as the planner knows: stopped; no push expected to help: stalled;
+    arm cannot reach: unreachable; rod would start inside the block: collided; or budget) and the true distance
+    (mm) and turn (deg) to the target at the start and after each push.
+    """
+    env = _env(seed, mu)
+    h, (pose, target) = env.scene.block_half[0], trial(seed)
+    _place(env, pose)
+    mujoco.mj_forward(env.model, env.data)
+    left = lambda: [1000 * gap(_pose(env), target)[0], float(np.degrees(gap(_pose(env), target)[1]))]
+    trace, end = [left()], "budget"
+    for k in range(budget):
+        if all(np.array(gap(pose, target)) <= tol):
+            end = "stopped"
+            break
+        pushes = [_random_push(np.random.default_rng([seed, 6, k, j]), FINE) for j in range(n)]
+        ends = guess(h, pose, pushes, predict, table)
+        costs = [cost(g, target) for g in ends]
+        best = int(np.argmin(costs))
+        if costs[best] >= cost(pose, target):
+            end = "stalled"
+            break
+        true = _pose(env)
+        loc = _rot(true[2]).T @ (_command(h, pose[:2], pose[2], pushes[best])[0] - true[:2])
+        if np.linalg.norm(loc - np.clip(loc, -h, h)) < ROD_RADIUS:
+            end = "collided"
+            break
+        if push_once(env, pushes[best], at=pose) is None:
+            end = "unreachable"
+            break
+        for _ in range(50):  # a second for the block to come to rest before its pose is read
+            env.step(np.array([*env.data.ctrl[:7], 1.0]))
+        pose = ends[best] if blind else _pose(env)
+        trace.append(left())
+    return {"end": end, "pushes": len(trace) - 1, "trace": trace}
 
 
 def main():
