@@ -11,7 +11,11 @@ from .learn import DATA, Model
 from .scene import HOME_Q, ROD_RADIUS, ROD_TIP, SceneConfig
 
 TABLE_MU, ROD_MU, TORSION = 0.4, 0.3, 0.02  # block on table; rod on block; the block's torsional coefficient (m)
-SPLITS = {"train": (20000, 3000), "val": (30000, 500), "test": (40000, 1000)}  # first episode seed, pushes
+SPLITS = {"train": (20000, 3000), "val": (30000, 500), "test": (40000, 1000),  # first episode seed, pushes
+          # the multi-push study (docs/PLAN_push_multi.md): slower pushes too, and two shifted table frictions
+          "fine_train": (60000, 3000), "fine_val": (70000, 500), "fine_test": (80000, 1000),
+          "fine_low": (82000, 1000), "fine_high": (84000, 1000)}
+SHIFT = {"fine_low": 0.25, "fine_high": 0.6}  # table friction of the shifted test splits
 SIZES = (100, 300, 1000, 3000)
 
 
@@ -102,14 +106,21 @@ def episode(seed, nudge=0.0, push=None, mu=TABLE_MU):
     return np.array([env.scene.block_half[0], off, ang, *before, *after, *np.ravel(rod)])
 
 
+def _fine(seed, mu):
+    return episode(seed, push=_random_push(np.random.default_rng([seed, 4]), FINE), mu=mu)
+
+
 def load(split):
     """The pushes of a split as an (n, 91) array, collected once and cached under data/."""
     path = DATA / f"push_{split}.npy"
     if not path.exists():
         DATA.mkdir(exist_ok=True)
         first, n = SPLITS[split]
+        seeds = range(first, first + n)
         with Pool() as pool:
-            np.save(path, np.array(pool.map(episode, range(first, first + n), chunksize=20)))
+            rows = (pool.starmap(_fine, [(k, SHIFT.get(split, TABLE_MU)) for k in seeds], chunksize=20)
+                    if split.startswith("fine") else pool.map(episode, seeds, chunksize=20))
+        np.save(path, np.array(rows))
     return np.load(path)
 
 
@@ -324,6 +335,44 @@ def chase(seed, predict, mu=TABLE_MU, table=TABLE_MU, blind=False, n=300, budget
     return {"end": end, "pushes": len(trace) - 1, "trace": trace}
 
 
+def multi():
+    """Several pushes to a target pose, replanning or blind, at the training friction and two shifted ones."""
+    (Xt, Yt, At), (Xv, Yv, Av) = arrays(load("fine_train")), arrays(load("fine_val"))
+    learned = {name: [fit(Xt, Yt, At, Xv, Yv, Av, seed, name == "residual") for seed in range(3)]
+               for name in ("network", "residual")}
+    seeds, res = range(90000, 90200), {}
+    mean = lambda rows: np.mean(rows, axis=0).tolist()
+    with Pool() as pool:
+        for split, mu in (("fine_test", TABLE_MU), *SHIFT.items()):
+            X, Y, A = arrays(load(split))
+            one = {"zero": errors(np.zeros_like(Y), Y), "analytical": errors(A, Y)}
+            models = {"analytical": [(physics_only, TABLE_MU)]}
+            if mu != TABLE_MU:
+                one["analytical told"] = errors(arrays(load(split), mu)[2], Y)
+                models["analytical told"] = [(physics_only, mu)]
+            for name, fits in learned.items():
+                one[name] = mean([errors(f(X, A), Y) for f in fits])
+                models[name] = [(f, TABLE_MU if name == "residual" else None) for f in fits]
+            res[f"{mu}/one push"] = one
+            print(mu, "one push", {k: np.round(v, 2).tolist() for k, v in one.items()}, flush=True)
+            for blind in (False, True):
+                for name, variants in models.items():
+                    runs = [pool.starmap(chase, [(k, f, mu, table, blind) for k in seeds], chunksize=2)
+                            for f, table in variants]
+                    fin = np.array([[r["trace"][-1] for r in run] for run in runs])  # variants x trials x (mm, deg)
+                    ends = [[r["end"] for r in run] for run in runs]
+                    share = lambda ok: float(np.mean([[ok(e) for e in run] for run in ends]))
+                    out = {"stopped": share(lambda e: e == "stopped"), "no collision": share(lambda e: e != "collided"),
+                           "within tolerance": float(np.mean((fin[..., 0] <= 1000 * TOL[0]) & (fin[..., 1] <= np.degrees(TOL[1])))),
+                           "pushes": float(np.mean([[r["pushes"] for r in run] for run in runs])),
+                           "mm": float(fin[..., 0].mean()), "deg": float(fin[..., 1].mean()),
+                           "mm median": mean(np.median(fin[..., 0], axis=1)), "deg median": mean(np.median(fin[..., 1], axis=1)),
+                           "runs": [[(r["end"], r["pushes"], *r["trace"][-1]) for r in run] for run in runs]}
+                    res[f"{mu}/{'blind' if blind else 'replan'}/{name}"] = out
+                    print(mu, "blind" if blind else "replan", name, {k: np.round(v, 2) for k, v in out.items() if k != "runs"}, flush=True)
+            (DATA / "push_multi_results.json").write_text(json.dumps(res, indent=1))
+
+
 def main():
     out = DATA / "push_results.json"
     (Xt, Yt, At), (Xv, Yv, Av), (X, Y, A) = (arrays(load(k)) for k in ("train", "val", "test"))
@@ -351,4 +400,4 @@ def main():
 
 
 if __name__ == "__main__":
-    plan() if sys.argv[1:] == ["plan"] else main()
+    {"plan": plan, "multi": multi}.get("".join(sys.argv[1:]), main)()
