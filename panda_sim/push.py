@@ -340,7 +340,8 @@ def multi():
     (Xt, Yt, At), (Xv, Yv, Av) = arrays(load("fine_train")), arrays(load("fine_val"))
     learned = {name: [fit(Xt, Yt, At, Xv, Yv, Av, seed, name == "residual") for seed in range(3)]
                for name in ("network", "residual")}
-    seeds, res = range(90000, 90200), {}
+    out_file = DATA / "push_multi_results.json"
+    seeds, res = range(90000, 90200), json.loads(out_file.read_text()) if out_file.exists() else {}  # resumes
     mean = lambda rows: np.mean(rows, axis=0).tolist()
     with Pool() as pool:
         for split, mu in (("fine_test", TABLE_MU), *SHIFT.items()):
@@ -357,6 +358,9 @@ def multi():
             print(mu, "one push", {k: np.round(v, 2).tolist() for k, v in one.items()}, flush=True)
             for blind in (False, True):
                 for name, variants in models.items():
+                    key = f"{mu}/{'blind' if blind else 'replan'}/{name}"
+                    if key in res:
+                        continue
                     runs = [pool.starmap(chase, [(k, f, mu, table, blind) for k in seeds], chunksize=2)
                             for f, table in variants]
                     fin = np.array([[r["trace"][-1] for r in run] for run in runs])  # variants x trials x (mm, deg)
@@ -368,9 +372,9 @@ def multi():
                            "mm": float(fin[..., 0].mean()), "deg": float(fin[..., 1].mean()),
                            "mm median": mean(np.median(fin[..., 0], axis=1)), "deg median": mean(np.median(fin[..., 1], axis=1)),
                            "runs": [[(r["end"], r["pushes"], *r["trace"][-1]) for r in run] for run in runs]}
-                    res[f"{mu}/{'blind' if blind else 'replan'}/{name}"] = out
+                    res[key] = out
+                    out_file.write_text(json.dumps(res, indent=1))
                     print(mu, "blind" if blind else "replan", name, {k: np.round(v, 2) for k, v in out.items() if k != "runs"}, flush=True)
-            (DATA / "push_multi_results.json").write_text(json.dumps(res, indent=1))
 
 
 def main():
