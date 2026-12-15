@@ -199,7 +199,7 @@ The Panda model is loaded unmodified from `third_party/franka_emika_panda` and a
 
 ## Studies
 
-Three small studies run on this testbed, each with its plan and predictions committed before the data
+Four small studies run on this testbed, each with its plan and predictions committed before the data
 (`docs/PLAN_*.md`, `docs/RESULTS_*.md`):
 
 * learned dynamics error by task phase on stacking (`python -m panda_sim.learn`, then `python -m panda_sim.report`):
@@ -207,7 +207,11 @@ Three small studies run on this testbed, each with its plan and predictions comm
 * a search for a harder task: none of three candidates qualified;
 * planar pushing with a round rod (`python -m panda_sim.push`; `SceneConfig(rod=True)` adds the rod to the hand):
   a learned correction on an analytical push model beat a network alone, which beat the analytical model alone in
-  translation; `python -m panda_sim.push plan` then has each model choose one push to a target pose.
+  translation; `python -m panda_sim.push plan` then has each model choose one push to a target pose;
+* several pushes to a target pose, and a shift in table friction (`python -m panda_sim.push multi`): with replanning
+  after every push the models end about equally close; planned blind, the rod hit the block in 75% (analytical), 6%
+  (network) and 1% (learned correction) of trials; at a table friction they were not trained on, the learned models
+  made more rotation error than an analytical model given the true friction.
 
 ## Not included
 

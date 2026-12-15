@@ -66,3 +66,10 @@ def test_blind_multi_push_plans_from_its_own_predictions():
     seen, blind = chase(1450, physics_only, n=40, budget=3), chase(1450, physics_only, n=40, budget=3, blind=True)
     assert seen["trace"][1] == blind["trace"][1]  # the first push is planned from the same known start
     assert blind["end"] in ("budget", "collided", "stalled", "stopped") and blind["trace"] != seen["trace"]
+
+
+def test_blind_trial_ends_when_the_rod_would_start_inside_the_block_and_friction_matters():
+    run = chase(1456, physics_only, n=40, blind=True)
+    assert run["end"] == "collided" and len(run["trace"]) == run["pushes"] + 1
+    slippery = chase(1456, physics_only, mu=0.25, n=40, budget=1)
+    assert slippery["trace"][0] == run["trace"][0] and slippery["trace"][1] != run["trace"][1]  # same push, other table
